@@ -1,0 +1,125 @@
+QuestCity patch 0013 (11-07, frame pacing round): a locked frame rate for OpenXR (every other display frame).
+
+The pause menu's Frame Pacing row (45 fps @ 90 Hz / 36 fps @ 72 Hz, scripts/core/frame_lock.gd) sets
+xr/openxr/qc_frame_lock_interval_ns and xr/openxr/qc_frame_lock_period_ns; their ratio is the vsyncs a frame stays (2),
+the vsync is the runtime's predictedDisplayPeriod. Meta's xrWaitFrame does not block to a vsync phase: it predicts the
+first vsync it can still reach from the call (headset 11-07). So the main thread sleeps before xrWaitFrame until two
+vsyncs after the previous return, corrected by that frame's lead over the runtime's lowest lead, less half a vsync, and
+xrWaitFrame then predicts the slot two vsyncs after the last; the compositor re-projects the shown frame on the vsync in
+between. Logs [qc_lock] every 5 s (slots, sleep, lead, the runtime's period). Off (both settings 0, the default):
+unchanged. Notes: converter/FORMATS.md ("Frame pacing (11-07)").
+diff --git a/modules/openxr/openxr_api.cpp b/modules/openxr/openxr_api.cpp
+--- a/modules/openxr/openxr_api.cpp
++++ b/modules/openxr/openxr_api.cpp
+@@ -2340,6 +2340,32 @@ void OpenXRAPI::update_main_swapchain_size() {
+ 	rendering_server->call_on_render_thread(callable_mp_static(&OpenXRAPI::_update_main_swapchain_size_rt));
+ }
+ 
++// QuestCity patch 0013: a locked frame rate (every other display frame, e.g. 45 fps at 90 Hz). Off unless the
++// project settings xr/openxr/qc_frame_lock_interval_ns and xr/openxr/qc_frame_lock_period_ns are both set
++// (scripts/core/frame_lock.gd); their ratio is the vsyncs a frame stays (N, 2), the vsync itself is the runtime's
++// predictedDisplayPeriod. The runtime predicts the first vsync it can still reach from when xrWaitFrame is called, so
++// before xrWaitFrame the main thread sleeps until N vsyncs after the previous xrWaitFrame returned, corrected by how far
++// that frame's lead (predicted display time - return time) was over the lowest lead of the last 5 s (the runtime's own
++// latency), less half a vsync: mid-way into the window whose slot is N vsyncs after the last frame's. Each frame is
++// predicted for the slot it is shown at; the compositor re-projects it on the vsync in between. Every 5 s it logs the
++// slots the frames got ([qc_lock]).
++static struct QcFrameLock {
++	uint64_t last_return_usec = 0;
++	XrTime last_display = 0;
++	uint64_t stat_start_usec = 0;
++	uint32_t frames = 0;
++	uint32_t slots[5] = {};
++	uint32_t early = 0;
++	uint64_t slept_usec = 0;
++	int64_t lead_min = INT64_MAX;
++	int64_t lead_max = INT64_MIN;
++	int64_t last_lead = 0; // predicted display time - return time of the last frame, us
++	int64_t lead_floor = INT64_MAX; // the lowest lead of the last 5 s window (the runtime's own latency), us
++	int64_t rt_period = 0; // the runtime's predictedDisplayPeriod of the last frame (the real vsync)
++	int64_t rt_period_min = INT64_MAX;
++	int64_t rt_period_max = 0;
++} qc_lock;
++
+ bool OpenXRAPI::process() {
+ 	ERR_FAIL_COND_V(instance == XR_NULL_HANDLE, false);
+ 
+@@ -2373,7 +2399,78 @@ bool OpenXRAPI::process() {
+ 	frame_state.predictedDisplayPeriod = 0;
+ 	frame_state.shouldRender = false;
+ 
++	// QuestCity patch 0013 (see QcFrameLock above)
++	ProjectSettings *qc_ps = ProjectSettings::get_singleton();
++	const int64_t qc_set_interval = qc_ps ? (int64_t)qc_ps->get_setting("xr/openxr/qc_frame_lock_interval_ns", 0) : 0;
++	const int64_t qc_set_period = qc_ps ? (int64_t)qc_ps->get_setting("xr/openxr/qc_frame_lock_period_ns", 0) : 0;
++	const bool qc_on = qc_set_interval > 0 && qc_set_period > 0 && qc_set_interval >= qc_set_period * 3 / 2;
++	// the vsyncs a frame stays (the settings' ratio) times the runtime's own display period (headset 11-07: the
++	// refresh rate the interface reported was not the display's), the settings' period until the runtime gave one
++	const int64_t qc_vsyncs = qc_on ? MAX((int64_t)2, (qc_set_interval + qc_set_period / 2) / qc_set_period) : 0;
++	const int64_t qc_period = qc_lock.rt_period > 0 ? qc_lock.rt_period : qc_set_period;
++	const int64_t qc_interval = qc_vsyncs * qc_period;
++	if (qc_on && qc_lock.last_return_usec > 0) {
++		// The runtime predicts the first vsync it can still reach from when xrWaitFrame is called (its latency L, the
++		// lowest lead): calling at R + N vsyncs + (last lead - L) - half a vsync lands mid-way in the window whose slot
++		// is N vsyncs after the last frame's.
++		const int64_t floor = qc_lock.lead_floor != INT64_MAX ? qc_lock.lead_floor : qc_lock.last_lead;
++		const int64_t off_ns = CLAMP(qc_interval + (qc_lock.last_lead - floor) * 1000 - qc_period / 2, qc_interval - qc_period, qc_interval + qc_period / 2);
++		const uint64_t target = qc_lock.last_return_usec + (uint64_t)(off_ns / 1000);
++		const uint64_t now = OS::get_singleton()->get_ticks_usec();
++		if (now < target && target - now < 200000) {
++			OS::get_singleton()->delay_usec(target - now);
++			qc_lock.slept_usec += target - now;
++		}
++	}
++
+ 	XrResult result = xrWaitFrame(session, &frame_wait_info, &frame_state);
++	if (qc_on && XR_SUCCEEDED(result) && frame_state.predictedDisplayTime > 0) {
++		const uint64_t ret = OS::get_singleton()->get_ticks_usec();
++		if (frame_state.predictedDisplayPeriod > 0) {
++			qc_lock.rt_period = frame_state.predictedDisplayPeriod;
++			qc_lock.rt_period_min = MIN(qc_lock.rt_period_min, (int64_t)frame_state.predictedDisplayPeriod);
++			qc_lock.rt_period_max = MAX(qc_lock.rt_period_max, (int64_t)frame_state.predictedDisplayPeriod);
++		}
++		const int64_t lead = (int64_t)(frame_state.predictedDisplayTime / 1000) - (int64_t)ret;
++		qc_lock.lead_min = MIN(qc_lock.lead_min, lead);
++		qc_lock.last_lead = lead;
++		qc_lock.lead_max = MAX(qc_lock.lead_max, lead);
++		if (qc_lock.last_display > 0) {
++			const int64_t step = frame_state.predictedDisplayTime - qc_lock.last_display;
++			const int64_t n = (step + qc_period / 2) / qc_period;
++			qc_lock.slots[CLAMP(n, (int64_t)0, (int64_t)4)]++;
++			if (step < qc_interval - qc_period / 2) {
++				qc_lock.early++;
++			}
++		}
++		qc_lock.last_return_usec = ret;
++		qc_lock.last_display = frame_state.predictedDisplayTime;
++		qc_lock.frames++;
++		if (qc_lock.stat_start_usec == 0) {
++			qc_lock.stat_start_usec = ret;
++		} else if (ret - qc_lock.stat_start_usec >= 5000000) {
++			const double secs = (ret - qc_lock.stat_start_usec) / 1000000.0;
++			print_line(vformat("[qc_lock] interval %.2f ms (vsync %.2f ms): %.1f fps; slots 0/1/2/3/4+: %d/%d/%d/%d/%d, early %d, slept %.2f ms a frame, lead %d..%d us, runtime period %.2f..%.2f ms",
++					qc_interval / 1000000.0, qc_period / 1000000.0, qc_lock.frames / secs,
++					qc_lock.slots[0], qc_lock.slots[1], qc_lock.slots[2], qc_lock.slots[3], qc_lock.slots[4], qc_lock.early,
++					qc_lock.frames > 0 ? qc_lock.slept_usec / 1000.0 / qc_lock.frames : 0.0, qc_lock.lead_min, qc_lock.lead_max,
++					qc_lock.rt_period_min / 1000000.0, qc_lock.rt_period_max / 1000000.0));
++			const uint64_t keep_ret = qc_lock.last_return_usec;
++			const XrTime keep_display = qc_lock.last_display;
++			const int64_t keep_period = qc_lock.rt_period;
++			const int64_t keep_lead = qc_lock.last_lead;
++			const int64_t keep_floor = qc_lock.lead_min;
++			qc_lock = QcFrameLock();
++			qc_lock.last_lead = keep_lead;
++			qc_lock.lead_floor = keep_floor;
++			qc_lock.last_return_usec = keep_ret;
++			qc_lock.last_display = keep_display;
++			qc_lock.rt_period = keep_period;
++			qc_lock.stat_start_usec = ret;
++		}
++	} else if (!qc_on && qc_lock.last_return_usec > 0) {
++		qc_lock = QcFrameLock(); // off: the next switch-on starts afresh
++	}
+ 	if (XR_FAILED(result)) {
+ 		print_line("OpenXR: xrWaitFrame() was not successful [", get_error_string(result), "]");
+ 

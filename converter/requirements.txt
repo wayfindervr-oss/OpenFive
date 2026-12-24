@@ -1,0 +1,11 @@
+# Python packages for the converter (install into _tools\py):
+#   _tools\py\Scripts\python.exe -m pip install -r converter\requirements.txt
+numpy>=2.0            # array decoding (vertices, texels, NG cipher)
+pycryptodome>=3.20    # AES (archive headers / entries)
+pillow>=10.0          # PNG output (texture previews, glTF images)
+texture2ddecoder>=1.0.6  # BC1/BC3/BC4/BC5/BC6H/BC7 block decoding (MIT, prebuilt wheels)
+pytest>=8.0           # tests
+numba>=0.60          # AWC decryption (RSXXTEA) and IMA ADPCM decoding at speed (BSD-2)
+soundfile>=0.12      # Ogg Vorbis / WAV output for the audio pack, WAV analysis (BSD-3, bundles libsndfile LGPL)
+soundcard>=0.4       # optional: WASAPI loopback recording of the real game's audio (BSD-3)
+av>=12              # optional: FFmpeg's XMA2 decoder for the one XMA2 AWC on PC (LGPL FFmpeg, run time only)

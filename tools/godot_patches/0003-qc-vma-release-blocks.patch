@@ -1,0 +1,190 @@
+diff --git a/doc/classes/RenderingDevice.xml b/doc/classes/RenderingDevice.xml
+--- a/doc/classes/RenderingDevice.xml
++++ b/doc/classes/RenderingDevice.xml
+@@ -2975,6 +2975,9 @@
+ 		<constant name="MEMORY_TOTAL" value="2" enum="MemoryType">
+ 			Total memory taken. This is greater than the sum of [constant MEMORY_TEXTURES] and [constant MEMORY_BUFFERS], as it also includes miscellaneous memory usage.
+ 		</constant>
++		<constant name="MEMORY_QC_DEVICE_BLOCKS" value="3" enum="MemoryType">
++			QuestCity patch 0003: the device memory the allocator holds (its memory blocks and dedicated allocations), of which [constant MEMORY_TOTAL] is the part in use. 0 on drivers that do not report it.
++		</constant>
+ 		<constant name="INVALID_ID" value="-1">
+ 			Returned by functions that return an ID if a value is invalid.
+ 		</constant>
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.cpp b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+--- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ -32,6 +32,7 @@
+ 
+ #include "core/config/engine.h"
+ #include "core/config/project_settings.h"
++#include "core/io/file_access.h" // QuestCity patch 0003: user://qc_vma.cfg
+ #include "core/os/os.h"
+ #include "core/templates/fixed_vector.h"
+ #include "drivers/vulkan/vulkan_hooks.h"
+@@ -1562,6 +1563,47 @@
+ 	if (buffer_device_address_support) {
+ 		allocator_info.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+ 	}
++	// QuestCity patch 0003 (memory round 5): device-memory block slack. VMA sub-allocates from blocks of up to
++	// 256 MB per memory type and keeps one empty block per block vector; a block goes back to the driver only when
++	// nothing in it lives. A smaller preferred block size and freeing empty blocks at once let the process's
++	// graphics memory follow what the renderer holds after a streaming burst. Stock behaviour by default (0 / false).
++	// Overrides, in order: the project settings, the environment (QC_VMA_BLOCK_MB, QC_VMA_FREE_EMPTY: desktop A/B),
++	// then user://qc_vma.cfg (lines "block_mb=<n>" / "free_empty=<0|1>": the headset's A/B through run-as).
++	{
++		int qc_block_mb = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/qc_vma_block_size_mb", PROPERTY_HINT_RANGE, "0,256,1"), 0);
++		bool qc_free_empty = GLOBAL_DEF("rendering/rendering_device/vulkan/qc_vma_free_empty_blocks", false);
++		String source = "project";
++		if (OS::get_singleton()->has_environment("QC_VMA_BLOCK_MB")) {
++			qc_block_mb = OS::get_singleton()->get_environment("QC_VMA_BLOCK_MB").to_int();
++			source = "environment";
++		}
++		if (OS::get_singleton()->has_environment("QC_VMA_FREE_EMPTY")) {
++			qc_free_empty = OS::get_singleton()->get_environment("QC_VMA_FREE_EMPTY").to_int() != 0;
++			source = "environment";
++		}
++		Ref<FileAccess> qc_cfg = FileAccess::open("user://qc_vma.cfg", FileAccess::READ);
++		if (qc_cfg.is_valid()) {
++			while (!qc_cfg->eof_reached()) {
++				const String line = qc_cfg->get_line().strip_edges();
++				if (line.begins_with("block_mb=")) {
++					qc_block_mb = line.get_slicec('=', 1).to_int();
++					source = "user://qc_vma.cfg";
++				} else if (line.begins_with("free_empty=")) {
++					qc_free_empty = line.get_slicec('=', 1).to_int() != 0;
++					source = "user://qc_vma.cfg";
++				}
++			}
++		}
++		qc_block_mb = CLAMP(qc_block_mb, 0, 256);
++		if (qc_block_mb > 0) {
++			allocator_info.preferredLargeHeapBlockSize = uint64_t(qc_block_mb) << 20;
++		}
++		if (qc_free_empty) {
++			allocator_info.flags |= VMA_ALLOCATOR_CREATE_QC_FREE_EMPTY_BLOCKS_BIT;
++		}
++		print_line(vformat("[qc_vma] preferred block %s, empty blocks %s (%s)", qc_block_mb > 0 ? vformat("%d MB", qc_block_mb) : String("256 MB (VMA default)"),
++				qc_free_empty ? "freed at once" : "one kept per block vector (VMA default)", source));
++	}
+ 	VkResult err = vmaCreateAllocator(&allocator_info, &allocator);
+ 	ERR_FAIL_COND_V_MSG(err, ERR_CANT_CREATE, vformat("Couldn't create Vulkan memory allocator (VkResult error %d).", err));
+ 
+@@ -7258,6 +7300,21 @@
+ 	}
+ 
+ 	return total_memory_used;
++}
++
++uint64_t RenderingDeviceDriverVulkan::get_total_memory_blocks() {
++	// QuestCity patch 0003: the device memory VMA holds (its blocks and dedicated allocations), not only what lives in it.
++	const VkPhysicalDeviceMemoryProperties *memory_properties = nullptr;
++	vmaGetMemoryProperties(allocator, &memory_properties);
++
++	VmaBudget *budgets = ALLOCA_ARRAY(VmaBudget, memory_properties->memoryHeapCount);
++	vmaGetHeapBudgets(allocator, budgets);
++
++	uint64_t total = 0;
++	for (uint32_t i = 0; i < memory_properties->memoryHeapCount; i++) {
++		total += budgets[i].statistics.blockBytes;
++	}
++	return total;
+ }
+ 
+ uint64_t RenderingDeviceDriverVulkan::get_lazily_memory_used() {
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.h b/drivers/vulkan/rendering_device_driver_vulkan.h
+--- a/drivers/vulkan/rendering_device_driver_vulkan.h
++++ b/drivers/vulkan/rendering_device_driver_vulkan.h
+@@ -792,6 +792,7 @@
+ 	virtual uint64_t get_resource_native_handle(DriverResource p_type, ID p_driver_id) override final;
+ 	virtual uint64_t get_total_memory_used() override final;
+ 	virtual uint64_t get_lazily_memory_used() override final;
++	virtual uint64_t get_total_memory_blocks() override final; // QuestCity patch 0003
+ 	virtual uint64_t limit_get(Limit p_limit) override final;
+ 	virtual uint64_t api_trait_get(ApiTrait p_trait) override final;
+ 	virtual bool has_feature(Features p_feature) override final;
+diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
+--- a/servers/rendering/rendering_device.cpp
++++ b/servers/rendering/rendering_device.cpp
+@@ -8037,6 +8037,9 @@
+ 		}
+ 		case MEMORY_TOTAL: {
+ 			return driver->get_total_memory_used();
++		}
++		case MEMORY_QC_DEVICE_BLOCKS: {
++			return driver->get_total_memory_blocks();
+ 		}
+ 		default: {
+ 			DEV_ASSERT(false);
+@@ -9814,6 +9817,7 @@
+ 	BIND_ENUM_CONSTANT(MEMORY_TEXTURES);
+ 	BIND_ENUM_CONSTANT(MEMORY_BUFFERS);
+ 	BIND_ENUM_CONSTANT(MEMORY_TOTAL);
++	BIND_ENUM_CONSTANT(MEMORY_QC_DEVICE_BLOCKS);
+ 
+ 	BIND_CONSTANT(INVALID_ID);
+ 	BIND_CONSTANT(INVALID_FORMAT_ID);
+diff --git a/servers/rendering/rendering_device.h b/servers/rendering/rendering_device.h
+--- a/servers/rendering/rendering_device.h
++++ b/servers/rendering/rendering_device.h
+@@ -1928,7 +1928,8 @@
+ 	enum MemoryType {
+ 		MEMORY_TEXTURES,
+ 		MEMORY_BUFFERS,
+-		MEMORY_TOTAL
++		MEMORY_TOTAL,
++		MEMORY_QC_DEVICE_BLOCKS, // QuestCity patch 0003
+ 	};
+ 
+ 	uint64_t get_memory_usage(MemoryType p_type) const;
+diff --git a/servers/rendering/rendering_device_driver.h b/servers/rendering/rendering_device_driver.h
+--- a/servers/rendering/rendering_device_driver.h
++++ b/servers/rendering/rendering_device_driver.h
+@@ -936,6 +936,8 @@
+ 	virtual uint64_t get_resource_native_handle(DriverResource p_type, ID p_driver_id) = 0;
+ 	virtual uint64_t get_total_memory_used() = 0;
+ 	virtual uint64_t get_lazily_memory_used() = 0;
++	// QuestCity patch 0003: the device memory the allocator holds (blocks), 0 where not known.
++	virtual uint64_t get_total_memory_blocks() { return 0; }
+ 	virtual uint64_t limit_get(Limit p_limit) = 0;
+ 	virtual uint64_t api_trait_get(ApiTrait p_trait);
+ 	virtual bool has_feature(Features p_feature) = 0;
+diff --git a/thirdparty/vulkan/vk_mem_alloc.h b/thirdparty/vulkan/vk_mem_alloc.h
+--- a/thirdparty/vulkan/vk_mem_alloc.h
++++ b/thirdparty/vulkan/vk_mem_alloc.h
+@@ -469,6 +469,10 @@
+     while creating Vulkan device passed as VmaAllocatorCreateInfo::device.
+     */
+     VMA_ALLOCATOR_CREATE_KHR_MAINTENANCE5_BIT = 0x00000100,
++    /** QuestCity (Godot patch 0003): an empty memory block is freed at once (vkFreeMemory) instead of one empty
++    block per block vector being kept as a hysteresis, so the process gives device memory back after a streaming
++    burst. Not part of upstream VMA. */
++    VMA_ALLOCATOR_CREATE_QC_FREE_EMPTY_BLOCKS_BIT = 0x40000000,
+ 
+     /**
+     Enables usage of VK_KHR_external_memory_win32 extension in the library.
+@@ -10307,6 +10311,7 @@
+     bool m_UseExtMemoryPriority;
+     bool m_UseKhrMaintenance4;
+     bool m_UseKhrMaintenance5;
++    bool m_QcFreeEmptyBlocks; // QuestCity patch 0003
+     bool m_UseKhrExternalMemoryWin32;
+     const VkDevice m_hDevice;
+     const VkInstance m_hInstance;
+@@ -11655,7 +11660,7 @@
+         if (pBlock->m_pMetadata->IsEmpty())
+         {
+             // Already had empty block. We don't want to have two, so delete this one.
+-            if ((hadEmptyBlockBeforeFree || budgetExceeded) && canDeleteBlock)
++            if ((hadEmptyBlockBeforeFree || budgetExceeded || m_hAllocator->m_QcFreeEmptyBlocks) && canDeleteBlock)
+             {
+                 pBlockToDelete = pBlock;
+                 Remove(pBlock);
+@@ -12990,6 +12995,7 @@
+     m_UseExtMemoryPriority((pCreateInfo->flags & VMA_ALLOCATOR_CREATE_EXT_MEMORY_PRIORITY_BIT) != 0),
+     m_UseKhrMaintenance4((pCreateInfo->flags & VMA_ALLOCATOR_CREATE_KHR_MAINTENANCE4_BIT) != 0),
+     m_UseKhrMaintenance5((pCreateInfo->flags & VMA_ALLOCATOR_CREATE_KHR_MAINTENANCE5_BIT) != 0),
++    m_QcFreeEmptyBlocks((pCreateInfo->flags & VMA_ALLOCATOR_CREATE_QC_FREE_EMPTY_BLOCKS_BIT) != 0),
+     m_UseKhrExternalMemoryWin32((pCreateInfo->flags & VMA_ALLOCATOR_CREATE_KHR_EXTERNAL_MEMORY_WIN32_BIT) != 0),
+     m_hDevice(pCreateInfo->device),
+     m_hInstance(pCreateInfo->instance),

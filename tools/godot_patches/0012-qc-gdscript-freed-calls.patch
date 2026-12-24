@@ -1,0 +1,91 @@
+﻿QuestCity patch 0012 (11-06, crash round): no native method call on a freed or null object from GDScript in release
+templates.
+
+Debug builds check every OPCODE_CALL_METHOD_BIND(_RET) / _VALIDATED_RETURN / _VALIDATED_NO_RETURN base against
+ObjectDB ("Cannot call method ... on a previously freed instance") and abort the function; release templates take the
+raw Object pointer, so a script calling a method on a freed node writes into freed memory (the 11-06 18:48 crash:
+Object::set_meta -> HashMap::insert on a freed object; heap corruption that jemalloc trips over later, mostly in
+Main::cleanup at quit). With this patch release templates do the same ObjectDB check (one uncontended spin lock per
+native call) and, on a freed or null base, print once per call site "[qc_freed] <script>:<line> <function>(): cannot
+call '<method>' ..." and abort the function as a debug build does. QC_OLD_FREED_CALLS=1 at start-up: the stock path.
+Notes: converter/FORMATS.md ("Engine FPS round (11-06)", crash round).
+diff --git a/modules/gdscript/gdscript_vm.cpp b/modules/gdscript/gdscript_vm.cpp
+--- a/modules/gdscript/gdscript_vm.cpp
++++ b/modules/gdscript/gdscript_vm.cpp
+@@ -35,6 +35,34 @@
+ #include "core/object/class_db.h"
+ #include "core/os/os.h"
+ #include "core/profiling/profiling.h"
++
++// QuestCity patch 0012: release templates call native methods on freed objects without a check (a use-after-free:
++// heap corruption, then a crash somewhere later). With the check (default; QC_OLD_FREED_CALLS=1 at start-up turns it
++// off) a call on a freed or null object prints the script, function and line once per site and aborts the function
++// as a debug build does (it returns its default value).
++#ifndef DEBUG_ENABLED
++static int qc_freed_check = -1;
++static _FORCE_INLINE_ bool qc_freed_check_on() {
++	if (unlikely(qc_freed_check < 0)) {
++		qc_freed_check = OS::get_singleton()->get_environment("QC_OLD_FREED_CALLS") == "1" ? 0 : 1;
++	}
++	return qc_freed_check == 1;
++}
++static void qc_report_freed_call(const GDScriptFunction *p_func, int p_line, const StringName &p_method, bool p_freed, int p_ip) {
++	static HashSet<uint64_t> seen;
++	static BinaryMutex seen_mutex;
++	const uint64_t key = (uint64_t(uintptr_t(p_func)) << 20) ^ uint64_t(p_ip);
++	{
++		MutexLock lock(seen_mutex);
++		if (seen.has(key)) {
++			return;
++		}
++		seen.insert(key);
++	}
++	String path = p_func->get_script() ? p_func->get_script()->get_path() : String();
++	ERR_PRINT(vformat("[qc_freed] %s:%d %s(): cannot call '%s' on a %s instance (call skipped, function aborted)", path, p_line, String(p_func->get_name()), String(p_method), p_freed ? "previously freed" : "null"));
++}
++#endif // !DEBUG_ENABLED
+ 
+ #ifdef DEBUG_ENABLED
+ 
+@@ -2055,6 +2083,13 @@
+ 				}
+ #else
+ 				Object *base_obj = base->operator Object *();
++				if (qc_freed_check_on()) {
++					bool qc_freed = false;
++					if (unlikely(base->get_validated_object_with_check(qc_freed) == nullptr)) {
++						qc_report_freed_call(this, line, method->get_name(), qc_freed, ip);
++						OPCODE_BREAK;
++					}
++				}
+ #endif
+ 				Variant **argptrs = instruction_args;
+ 
+@@ -2298,6 +2333,13 @@
+ 				}
+ #else
+ 				Object *base_obj = *VariantInternal::get_object(base);
++				if (qc_freed_check_on()) {
++					bool qc_freed = false;
++					if (unlikely(base->get_validated_object_with_check(qc_freed) == nullptr)) {
++						qc_report_freed_call(this, line, method->get_name(), qc_freed, ip);
++						OPCODE_BREAK;
++					}
++				}
+ #endif
+ 
+ 				Variant **argptrs = instruction_args;
+@@ -2351,6 +2393,13 @@
+ 				}
+ #else
+ 				Object *base_obj = *VariantInternal::get_object(base);
++				if (qc_freed_check_on()) {
++					bool qc_freed = false;
++					if (unlikely(base->get_validated_object_with_check(qc_freed) == nullptr)) {
++						qc_report_freed_call(this, line, method->get_name(), qc_freed, ip);
++						OPCODE_BREAK;
++					}
++				}
+ #endif
+ 				Variant **argptrs = instruction_args;
+ #ifdef DEBUG_ENABLED

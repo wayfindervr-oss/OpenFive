@@ -1,0 +1,17 @@
+#!/usr/bin/env python
+# Script VM GDExtension. Build with build.ps1 (sets up MSVC / NDK).
+import os
+
+godot_cpp = ARGUMENTS.get("godot_cpp", "../../../_tools/godot-cpp")
+# bindings for the engine this project ships with
+env = SConscript(os.path.join(godot_cpp, "SConstruct"), exports={}, )  # noqa: F821
+env.Append(CPPPATH=["src/"])
+if env["platform"] == "windows":
+    env.Append(CXXFLAGS=["/O2"])
+else:
+    env.Append(CXXFLAGS=["-O2"])
+sources = Glob("src/*.cpp")  # noqa: F821
+
+out = "../bin/libysc{}{}".format(env["suffix"], env["SHLIBSUFFIX"])
+library = env.SharedLibrary(out, source=sources)
+Default(library)  # noqa: F821

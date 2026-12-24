@@ -1,0 +1,115 @@
+QuestCity patch 0009 (11-06, experimental FPS round): no directional PCF taps where they cannot change the pixel.
+
+Mobile renderer only (scene_forward_mobile.glsl). A fragment skips the sun's shadow lookup when (1) it lies past the
+last split's end, where the fade sets the shadow to exactly 1.0; (2) with vertex lighting, when the light gathered so
+far is exactly zero (a triangle whose three vertices face away from the sun: the shadow only multiplies that light);
+(3) with per-pixel lighting and plain light code (no light(), Lambert wrap, toon, backlight, transmittance, clearcoat or
+shadow to opacity), when N.L is below -0.01 (light_compute clamps N.L to 0 and every term that reads the shadow carries
+it). Option (visible, off): a PCF early-out that takes the even kernel taps first and skips the odd ones where the even
+ones agree fully lit or fully shadowed (qc_sample_directional_pcf_shadow_eo, scene_forward_lights_inc.glsl).
+Switch: a negative LIGHT_PARAM_SPOT_ANGLE (a parameter directional lights never read) = -code, written by
+light_storage.cpp to the unused pad[0]: bit 0 = the stock sampling everywhere (the game's QC_OLD_SHADOW_SKIP=1), bit 1 =
+the early-out (QC_SHADOW_EARLY_OUT=1). Any other angle: the skips on, the early-out off.
+Notes: converter/FORMATS.md ("Experimental FPS round (11-06)").
+diff --git a/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl b/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
+--- a/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
++++ b/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
+@@ -1973,7 +1973,23 @@
+ 
+ 				half shadow = half(1.0);
+ 
+-				if (directional_lights.data[i].shadow_opacity > 0.001) {
++				// QuestCity patch 0009: no PCF taps where their result cannot reach the pixel. pad.x bit 0 set (a negative
++				// LIGHT_PARAM_SPOT_ANGLE on the light) = the stock sampling everywhere.
++				bool qc_shadow_needed = true;
++				if ((directional_lights.data[i].pad.x & 1u) == 0u) {
++					// Past the last split's end the fade below makes the shadow exactly 1.0.
++					qc_shadow_needed = -vertex.z < directional_lights.data[i].shadow_split_offsets.w;
++#if defined(USE_VERTEX_LIGHTING) && !defined(USE_LIGHTMAP)
++					// Vertex lighting: the shadow only scales the light gathered so far; with none there is nothing to scale.
++					qc_shadow_needed = qc_shadow_needed && (any(notEqual(diffuse_light, hvec3(0.0))) || any(notEqual(direct_specular_light, hvec3(0.0))));
++#elif !defined(USE_VERTEX_LIGHTING) && !defined(USE_LIGHTMAP) && !defined(LIGHT_CODE_USED) && !defined(DIFFUSE_LAMBERT_WRAP) && !defined(DIFFUSE_TOON) && !defined(SPECULAR_TOON) && !defined(LIGHT_BACKLIGHT_USED) && !defined(LIGHT_TRANSMITTANCE_USED) && !defined(LIGHT_CLEARCOAT_USED) && !defined(USE_SHADOW_TO_OPACITY) && !defined(DEBUG_DRAW_PSSM_SPLITS)
++					// Facing away from the light: light_compute clamps N.L to 0, and every term that reads the shadow is x N.L.
++					half qc_size_A = sc_use_light_soft_shadows() ? saturateHalf(half(directional_lights.data[i].size)) : half(0.0);
++					qc_shadow_needed = qc_shadow_needed && (qc_size_A + dot(normal, hvec3(directional_lights.data[i].direction)) > half(-0.01));
++#endif
++				}
++
++				if (directional_lights.data[i].shadow_opacity > 0.001 && qc_shadow_needed) {
+ 					float depth_z = -vertex.z;
+ 
+ 					vec4 pssm_coord;
+@@ -2024,7 +2040,12 @@
+ 
+ 					bool blend_split = sc_directional_light_blend_split(i);
+ 					float blend_split_weight = blend_split ? 1.0f : 0.0f;
+-					shadow = half(sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor + (1.0 - blur_factor) * blend_split_weight), pssm_coord, scene_data.taa_frame_count));
++					if ((directional_lights.data[i].pad.x & 2u) != 0u) {
++						// QuestCity patch 0009 option (pad.x bit 1): the even taps first, the rest only where they disagree
++						shadow = half(qc_sample_directional_pcf_shadow_eo(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor + (1.0 - blur_factor) * blend_split_weight), pssm_coord, scene_data.taa_frame_count));
++					} else {
++						shadow = half(sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor + (1.0 - blur_factor) * blend_split_weight), pssm_coord, scene_data.taa_frame_count));
++					}
+ 
+ 					if (blend_split) {
+ 						half pssm_blend;
+diff --git a/servers/rendering/renderer_rd/shaders/scene_forward_lights_inc.glsl b/servers/rendering/renderer_rd/shaders/scene_forward_lights_inc.glsl
+--- a/servers/rendering/renderer_rd/shaders/scene_forward_lights_inc.glsl
++++ b/servers/rendering/renderer_rd/shaders/scene_forward_lights_inc.glsl
+@@ -336,6 +336,39 @@
+ 	return half(avg * (1.0 / float(sc_directional_soft_shadow_samples())));
+ }
+ 
++// QuestCity patch 0009 (option, off unless the light asks: pad.x bit 1): the even kernel taps first; when they all agree
++// (fully lit or fully shadowed) the odd ones are taken to agree too and are not sampled. Differs from the stock filter
++// only where a shadow detail falls between the even taps.
++half qc_sample_directional_pcf_shadow_eo(texture2D shadow, vec2 shadow_pixel_size, vec4 coord, float taa_frame_count) {
++	if (sc_directional_soft_shadow_samples() < 4u) {
++		return sample_directional_pcf_shadow(shadow, shadow_pixel_size, coord, taa_frame_count);
++	}
++	vec2 pos = coord.xy;
++	float depth = coord.z;
++
++	mat2 disk_rotation;
++	{
++		float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
++		float sr = sin(r);
++		float cr = cos(r);
++		disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
++	}
++
++	uint n = sc_directional_soft_shadow_samples();
++	float avg = 0.0;
++	for (uint i = 0u; i < n; i += 2u) {
++		avg += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(pos + shadow_pixel_size * (disk_rotation * scene_data_block.data.directional_soft_shadow_kernel[i].xy), depth, 1.0));
++	}
++	float half_n = float(n / 2u);
++	if (avg == 0.0 || avg == half_n) {
++		return half(avg / half_n);
++	}
++	for (uint i = 1u; i < n; i += 2u) {
++		avg += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(pos + shadow_pixel_size * (disk_rotation * scene_data_block.data.directional_soft_shadow_kernel[i].xy), depth, 1.0));
++	}
++	return half(avg * (1.0 / float(n)));
++}
++
+ half sample_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec3 coord, float taa_frame_count) {
+ 	vec2 pos = coord.xy;
+ 	float depth = coord.z;
+diff --git a/servers/rendering/renderer_rd/storage_rd/light_storage.cpp b/servers/rendering/renderer_rd/storage_rd/light_storage.cpp
+--- a/servers/rendering/renderer_rd/storage_rd/light_storage.cpp
++++ b/servers/rendering/renderer_rd/storage_rd/light_storage.cpp
+@@ -798,6 +798,13 @@
+ 				}
+ 
+ 				light_data.bake_mode = light->bake_mode;
++				// QuestCity patch 0009: a negative LIGHT_PARAM_SPOT_ANGLE (a parameter directional lights never read) = -code:
++				// pad[0] bit 0 = the stock shadow sampling everywhere, bit 1 = the PCF early-out (scene_forward_mobile.glsl).
++				{
++					float qc_code = light->param[RSE::LIGHT_PARAM_SPOT_ANGLE];
++					light_data.pad[0] = qc_code < 0.0f ? (uint32_t(-qc_code + 0.5f) & 3u) : 0u;
++				}
++				light_data.pad[1] = 0u;
+ 
+ 				if (light_data.shadow_opacity > 0.001) {
+ 					RSE::LightDirectionalShadowMode smode = light->directional_shadow_mode;

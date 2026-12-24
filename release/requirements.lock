@@ -1,0 +1,13 @@
+# The converter's run-time packages, exact versions (binary wheels only: pip install --only-binary=:all: -r this).
+# Measured from the lead's working venv (Python 3.14.5), 2026-11-08. --hash lines: release/pin_downloads.ps1 (TODO).
+numpy==2.5.3
+pycryptodome==3.24.0
+pillow==12.3.0
+texture2ddecoder==1.0.6
+numba==0.68.0
+llvmlite==0.50.0
+soundfile==0.14.0
+cffi==2.1.1
+pycparser==3.0
+av==19.0.1
+SCons==4.11.1

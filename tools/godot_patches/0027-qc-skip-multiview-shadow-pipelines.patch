@@ -1,0 +1,58 @@
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ -66,6 +66,17 @@
+ _FORCE_INLINE_ static SceneShaderForwardMobile::ShaderCount qc_count_for(uint32_t p_count) {
+ 	return (qc_merge_single_lights && p_count > 0) ? SceneShaderForwardMobile::SHADER_COUNT_MULTIPLE : SceneShaderForwardMobile::shader_count_for(p_count);
+ }
++
++// QuestCity patch 0027 (memory in play 11-11): with multiview on, every depth-writing surface gets a
++// SHADER_VERSION_SHADOW_PASS_MULTIVIEW pipeline compiled ahead for the shadow atlas' framebuffer format
++// (_mesh_compile_pipelines_for_surface). No pass binds it: the shadow lists (the shadow passes, the particle collider
++// heightfield) are drawn with one view, and _render_list_template picks the multiview shadow version only when a
++// shadow list has view_count > 1. One pipeline a surface, compiled during the load and held by the driver for the
++// session. Not compiled ahead with the project setting
++// rendering/rendering_device/vulkan/qc_skip_multiview_shadow_pipelines, the environment (QC_SKIP_MV_SHADOW=0|1) or
++// user://qc_vma.cfg ("skip_mv_shadow=<0|1>"); stock by default. Were a pass ever to ask for one, it is compiled at
++// that draw, as any pipeline that was not compiled ahead.
++static bool qc_skip_multiview_shadow_pipelines = false;
+ 
+ RendererRD::ForwardID RenderForwardMobile::ForwardIDStorageMobile::allocate_forward_id(RendererRD::ForwardIDType p_type) {
+ 	int32_t index = -1;
+@@ -3817,7 +3828,7 @@
+ 			_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+ 		}
+ 
+-		if (multiview_enabled) {
++		if (multiview_enabled && !qc_skip_multiview_shadow_pipelines) {
+ 			pipeline_key.version = SceneShaderForwardMobile::SHADER_VERSION_SHADOW_PASS_MULTIVIEW;
+ 			_mesh_compile_pipeline_for_surface(p_surface.shader_shadow, p_surface.mesh_surface_shadow, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+ 		}
+@@ -3970,6 +3981,27 @@
+ 		print_line(vformat("[qc_lights] single light / probe pipeline variants %s (%s)", qc_merge_single_lights ? "merged into the multiple ones" : "kept (stock)", source));
+ 	}
+ 
++	{
++		// QuestCity patch 0027: see qc_skip_multiview_shadow_pipelines above.
++		qc_skip_multiview_shadow_pipelines = GLOBAL_DEF("rendering/rendering_device/vulkan/qc_skip_multiview_shadow_pipelines", false);
++		String source = "project";
++		if (OS::get_singleton()->has_environment("QC_SKIP_MV_SHADOW")) {
++			qc_skip_multiview_shadow_pipelines = OS::get_singleton()->get_environment("QC_SKIP_MV_SHADOW").to_int() != 0;
++			source = "environment";
++		}
++		Ref<FileAccess> qc_cfg = FileAccess::open("user://qc_vma.cfg", FileAccess::READ);
++		if (qc_cfg.is_valid()) {
++			while (!qc_cfg->eof_reached()) {
++				const String line = qc_cfg->get_line().strip_edges();
++				if (line.begins_with("skip_mv_shadow=")) {
++					qc_skip_multiview_shadow_pipelines = line.get_slicec('=', 1).to_int() != 0;
++					source = "user://qc_vma.cfg";
++				}
++			}
++		}
++		print_line(vformat("[qc_pipelines] multiview shadow pipelines %s (%s)", qc_skip_multiview_shadow_pipelines ? "not compiled ahead (no pass binds them)" : "compiled ahead (stock)", source));
++	}
++
+ 	// QuestCity patch 0015: a marker scripts can test (ProjectSettings.has_setting): this engine has the mono far field
+ 	// (patch 0010) and reads its split from rendering/qc_mono_far_split.
+ 	GLOBAL_DEF_INTERNAL("rendering/qc_mono_far_patch", 15);

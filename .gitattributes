@@ -1,0 +1,7 @@
+*.gd text eol=lf
+*.gdshader text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.cs text eol=crlf
+*.bat text eol=crlf
+*.patch text eol=lf

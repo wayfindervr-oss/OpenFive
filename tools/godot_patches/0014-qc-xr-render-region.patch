@@ -1,0 +1,154 @@
+QuestCity patch 0014 (11-10, GPU governor round): the XR render region made usable for dynamic resolution.
+
+Godot 4.7.2 can draw the XR frame into a part of the eye buffer and submit that part as the layer's imageRect
+(OpenXRAPI::set_render_region, OpenXRAPIExtension.set_render_region): the resolution changes with no swapchain
+reallocation. scripts/core/gpu_governor.gd steps that region from the measured GPU time. Three changes:
+1. OpenXRAPI::get_render_region on the render thread returns render_state.render_region (set in command order), so a
+   frame is drawn with the region it is submitted with. Stock returned the main thread's copy: with the separate
+   render thread one frame per step was drawn at the new size and shown with the old imageRect.
+2. The Mobile renderer's separate tonemap pass (our Normal / High default, tonemap_pass.gd) covers the render region
+   only (render area + scissor; the viewport stays the whole target so the UVs map texel to texel). Stock tonemapped
+   the whole eye buffer whatever the region.
+3. A desktop stand-in: the project setting rendering/qc_debug_render_region_scale in (0, 1) draws every non-XR
+   viewport's 3D frame into the top-left part of its buffers (tests, the desktop GPU proxy). Unset / 0: unchanged.
+No region set (the default): unchanged. Notes: converter/FORMATS.md ("GPU governor (11-10)").
+diff --git a/main/main.cpp b/main/main.cpp
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -2884,6 +2884,9 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
+ 
+ 	GLOBAL_DEF_BASIC("xr/openxr/submit_depth_buffer", false);
+ 	GLOBAL_DEF_BASIC("xr/openxr/startup_alert", true);
++	// QuestCity patch 0014: a marker scripts can test (ProjectSettings.has_setting): this engine draws and submits the XR
++	// render region consistently (scripts/core/gpu_governor.gd steps the resolution only with it).
++	GLOBAL_DEF_INTERNAL("xr/openxr/qc_render_region_patch", 14);
+ 
+ 	// OpenXR project extensions settings.
+ 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "xr/openxr/extensions/debug_utils", PROPERTY_HINT_ENUM, "Disabled,Error,Warning,Info,Verbose"), "0");
+diff --git a/modules/openxr/openxr_api.cpp b/modules/openxr/openxr_api.cpp
+--- a/modules/openxr/openxr_api.cpp
++++ b/modules/openxr/openxr_api.cpp
+@@ -38,6 +38,7 @@
+ #include "core/config/project_settings.h"
+ #include "core/object/callable_mp.h"
+ #include "core/os/memory.h"
++#include "core/os/os.h" // QuestCity patch 0014: patch 0013's frame lock uses OS on every platform (it was included for Android only: the Windows editor did not compile)
+ #include "core/profiling/profiling.h"
+ #include "core/version.h"
+ #include "servers/rendering/rendering_server.h"
+@@ -2768,6 +2769,10 @@ void OpenXRAPI::end_frame() {
+ 	}
+ 
+ 	Rect2i new_render_region = (render_state.render_region != Rect2i()) ? render_state.render_region : Rect2i(Point2i(0, 0), render_state.main_swapchain_size);
++	if (!Rect2i(Point2i(0, 0), render_state.main_swapchain_size).encloses(new_render_region)) {
++		// QuestCity patch 0014: a region that does not fit this swapchain was not drawn with (get_render_region)
++		new_render_region = Rect2i(Point2i(0, 0), render_state.main_swapchain_size);
++	}
+ 
+ 	for (XrCompositionLayerProjectionView &projection_view : render_state.projection_views) {
+ 		projection_view.subImage.imageRect.offset.x = new_render_region.position.x;
+@@ -2950,6 +2955,19 @@ void OpenXRAPI::set_render_target_size_multiplier(double multiplier) {
+ }
+ 
+ Rect2i OpenXRAPI::get_render_region() const {
++	// QuestCity patch 0014: the render thread draws with the region its own frame is submitted with
++	// (render_state.render_region, set in command order). Stock returned the main thread's copy: with a separate render
++	// thread a frame still being drawn took a region the main thread had just set for the next one, and was submitted
++	// with the old imageRect (one frame shown at the wrong scale at every resolution step).
++	RenderingServer *rendering_server = RenderingServer::get_singleton();
++	if (rendering_server && rendering_server->is_on_render_thread()) {
++		// (a region left over from a larger swapchain, e.g. across a render scale change, is no region: the same test
++		// as end_frame's imageRect)
++		if (!Rect2i(Point2i(0, 0), render_state.main_swapchain_size).encloses(render_state.render_region)) {
++			return Rect2i();
++		}
++		return render_state.render_region;
++	}
+ 	return render_region;
+ }
+ 
+diff --git a/servers/rendering/renderer_rd/effects/tone_mapper.cpp b/servers/rendering/renderer_rd/effects/tone_mapper.cpp
+--- a/servers/rendering/renderer_rd/effects/tone_mapper.cpp
++++ b/servers/rendering/renderer_rd/effects/tone_mapper.cpp
+@@ -304,7 +304,14 @@ void ToneMapper::tonemapper_mobile(RID p_source_color, RID p_dst_framebuffer, co
+ 	RID shader = tonemap_mobile.shader.version_get_shader(tonemap_mobile.shader_version, mode);
+ 	ERR_FAIL_COND(shader.is_null());
+ 
+-	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dst_framebuffer);
++	// QuestCity patch 0014: with a render region (the XR frame drawn into a part of the eye buffer: the GPU governor's
++	// dynamic resolution) the pass covers that part only (render area and scissor), so a tiled GPU loads, shades and
++	// stores only its bins. The viewport stays the whole target: the full-screen triangle's UVs still map texel to texel.
++	const bool qc_region = p_settings.render_region != Rect2i() && p_settings.render_region.size.x > 0 && p_settings.render_region.size.y > 0;
++	RD::DrawListID draw_list = qc_region ? RD::get_singleton()->draw_list_begin(p_dst_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0, p_settings.render_region) : RD::get_singleton()->draw_list_begin(p_dst_framebuffer);
++	if (qc_region) {
++		RD::get_singleton()->draw_list_set_viewport(draw_list, Rect2(Vector2(), Vector2(p_settings.dest_texture_size)));
++	}
+ 	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, tonemap_mobile.pipelines[mode].get_render_pipeline(RD::INVALID_ID, RD::get_singleton()->framebuffer_get_format(p_dst_framebuffer), false, RD::get_singleton()->draw_list_get_current_pass(), spec_constant));
+ 	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uniform_set_cache->get_cache(shader, 0, u_source_color, u_glow_texture, u_glow_map, u_color_correction_texture), 0);
+ 	RD::get_singleton()->draw_list_set_push_constant(draw_list, &tonemap_mobile.push_constant, sizeof(TonemapPushConstantMobile));
+diff --git a/servers/rendering/renderer_rd/effects/tone_mapper.h b/servers/rendering/renderer_rd/effects/tone_mapper.h
+--- a/servers/rendering/renderer_rd/effects/tone_mapper.h
++++ b/servers/rendering/renderer_rd/effects/tone_mapper.h
+@@ -207,6 +207,10 @@ public:
+ 		bool bilinear_filtering = true;
+ 
+ 		bool convert_to_srgb = false;
++
++		// QuestCity patch 0014: the part of the destination the frame was drawn into (the render target's render
++		// region; empty = all of it). tonemapper_mobile writes only that part.
++		Rect2i render_region;
+ 	};
+ 
+ 	void tonemapper(RID p_source_color, RID p_dst_framebuffer, const TonemapSettings &p_settings);
+diff --git a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
+--- a/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
++++ b/servers/rendering/renderer_rd/renderer_scene_render_rd.cpp
+@@ -789,6 +789,12 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
+ 
+ 			tonemap.dest_texture_size = texture_storage->render_target_get_size(render_target);
+ 			tonemap.bilinear_filtering = scale_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST;
++
++			// QuestCity patch 0014: the frame was drawn into the render region only; tonemap that part only (the
++			// colour buffer and the target have the same size here, so the region is the same texels in both).
++			if (!dest_is_msaa_2d && !can_use_storage && tonemap.dest_texture_size == Vector2i(color_size)) {
++				tonemap.render_region = p_render_data->render_region;
++			}
+ 		}
+ 
+ 		tonemap.debanding_mode = RendererRD::ToneMapper::TonemapSettings::DebandingMode::DEBANDING_MODE_DISABLED;
+diff --git a/servers/rendering/renderer_viewport.cpp b/servers/rendering/renderer_viewport.cpp
+--- a/servers/rendering/renderer_viewport.cpp
++++ b/servers/rendering/renderer_viewport.cpp
+@@ -793,6 +793,16 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
+ 	}
+ #endif // XR_DISABLED
+ 
++	// QuestCity patch 0014 (a desktop stand-in for the XR render region, for tests and the GPU proxy): with the project
++	// setting rendering/qc_debug_render_region_scale in (0, 1) every non-XR viewport draws its 3D frame into the top-left
++	// part of its buffers, as the XR viewport does with OpenXRAPI's render region. 0 / unset (the default): unchanged.
++	static bool qc_region_was_on = false;
++	ProjectSettings *qc_ps = ProjectSettings::get_singleton();
++	const double qc_region_scale = qc_ps ? (double)qc_ps->get_setting("rendering/qc_debug_render_region_scale", 0.0) : 0.0;
++	const bool qc_region_on = qc_region_scale > 0.0 && qc_region_scale < 1.0;
++	const bool qc_region_touch = qc_region_on || qc_region_was_on;
++	qc_region_was_on = qc_region_on;
++
+ 	if (Engine::get_singleton()->is_editor_hint()) {
+ 		RSG::texture_storage->set_default_clear_color(GLOBAL_GET_CACHED(Color, "rendering/environment/defaults/default_clear_color"));
+ 	}
+@@ -925,6 +935,15 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
+ 		{
+ 			RSG::scene->set_debug_draw_mode(vp->debug_draw);
+ 
++			if (qc_region_touch) { // QuestCity patch 0014 (see above)
++				const Size2i qc_full = vp->internal_size;
++				Rect2i qc_region;
++				if (qc_region_on && qc_full.x >= 16 && qc_full.y >= 16) {
++					qc_region = Rect2i(0, 0, MAX(8, int(qc_full.x * qc_region_scale + 0.5)), MAX(8, int(qc_full.y * qc_region_scale + 0.5)));
++				}
++				RSG::texture_storage->render_target_set_render_region(vp->render_target, qc_region);
++			}
++
+ 			// render standard mono camera
+ 			_draw_viewport(vp);
+ 

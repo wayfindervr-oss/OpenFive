@@ -1,0 +1,193 @@
+﻿{
+    "_doc":  "Every tool the wizard downloads, pinned by URL, size and SHA-256 (docs/RELEASE_DESIGN.md section 4). release/tools.py refuses a file whose size or hash differs, deletes it, retries once, then stops. \u0027verified\u0027 says how the pin was checked. An entry with sha256 null is NOT pinned yet: the wizard refuses it unless run with -AllowUnpinned (developers only), and records what it saw in \u003cwork\u003e/tools/lock.json.",
+    "schema":  1,
+    "downloads":  [
+                      {
+                          "id":  "python",
+                          "version":  "3.14.5",
+                          "url":  "https://www.python.org/ftp/python/3.14.5/python-3.14.5-embed-amd64.zip",
+                          "size":  12048447,
+                          "sha256":  "ba6bd811c4eedb19195cf275770ef127e893d63701e24152606e2cb76f6d876a",
+                          "verified":  "python.org release page (SHA-256) and FTP listing (size), 2026-11-08; not yet downloaded here: the first wizard run confirms it",
+                          "licence":  "PSF-2.0",
+                          "extract":  "python",
+                          "post":  "enable_site"
+                      },
+                      {
+                          "id":  "pip",
+                          "version":  "26.2.1",
+                          "url":  "https://files.pythonhosted.org/packages/07/25/ee8c38ae72d66b844ce8eb9711ba905dba21ca1a8a0c960057c41cd23337/pip-26.3-py3-none-any.whl",
+                          "size":  1950951,
+                          "sha256":  "f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13",
+                          "verified":  "pinned by release/pin_downloads.ps1 on 2026-12-07 (matches the vendor\u0027s published hash)",
+                          "licence":  "MIT",
+                          "extract":  null,
+                          "post":  "pip_bootstrap"
+                      },
+                      {
+                          "id":  "jdk",
+                          "version":  "17.0.20.1+1",
+                          "url":  "https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.20.1%2B1/OpenJDK17U-jdk_x64_windows_hotspot_17.0.20.1_1.zip",
+                          "size":  190817615,
+                          "sha256":  "e53a79c3c3d86865bd7e787903884331068e71321714ffd44f145785affc7cb0",
+                          "verified":  "Adoptium API checksum == the lead\u0027s 10-05 download (_tools/dl/jdk.zip), 2026-11-08",
+                          "licence":  "GPL-2.0 WITH Classpath-exception-2.0",
+                          "extract":  "."
+                      },
+                      {
+                          "id":  "android-cmdline-tools",
+                          "version":  "latest (build 15859902)",
+                          "url":  "https://dl.google.com/android/repository/commandlinetools-win-15859902_latest.zip",
+                          "size":  null,
+                          "sha256":  "90ae805d20434428bffcb699c290860f19bb5f66a67e6b330067e3de801fb04a",
+                          "verified":  "developer.android.com download table, 2026-11-08. NOTE: the lead\u0027s 10-05 download (cmdline-tools 23.0, 154957218 bytes, sha256 e5885e2e...87b2b) is an earlier build of the same name; the version is read from source.properties after extraction",
+                          "licence":  "Android Software Development Kit License Agreement (accepted by the player in sdkmanager --licenses)",
+                          "extract":  "android-sdk/cmdline-tools/latest",
+                          "strip":  "cmdline-tools"
+                      },
+                      {
+                          "id":  "godot-editor",
+                          "version":  "4.7.2-stable",
+                          "url":  "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_win64.exe.zip",
+                          "size":  86013866,
+                          "sha256":  "731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953",
+                          "sha512":  "83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993",
+                          "verified":  "SHA-512 == Godot\u0027s official SHA512-SUMS.txt for 4.7.2-stable; SHA-256 of the same file (_tools/dl/godot.zip), 2026-11-08",
+                          "licence":  "MIT",
+                          "extract":  "godot",
+                          "post":  "godot_self_contained"
+                      },
+                      {
+                          "id":  "godot-templates",
+                          "version":  "4.7.2-stable",
+                          "url":  "https://github.com/godotengine/godot/releases/download/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz",
+                          "size":  1281349702,
+                          "sha256":  "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011",
+                          "sha512":  "ca4d71c4d7b81dfc15d1a98baa07534aa95b03fdda78a0075b06672e1648d2e5f40980c9adc28d23e1b92e732ee7bf3461997aa804af74ec2fcd7a93ccb84079",
+                          "verified":  "SHA-512 == Godot\u0027s official SHA512-SUMS.txt; SHA-256 of the same file (_tools/dl/templates.tpz), 2026-11-08",
+                          "licence":  "MIT",
+                          "extract":  "godot/editor_data/export_templates/4.7.2.stable",
+                          "strip":  "templates",
+                          "only":  [
+                                       "templates/android_source.zip",
+                                       "templates/android_release.apk",
+                                       "templates/android_debug.apk",
+                                       "templates/version.txt"
+                                   ]
+                      },
+                      {
+                          "id":  "openxr-vendors",
+                          "version":  "5.1.0-stable",
+                          "url":  "https://github.com/GodotVR/godot_openxr_vendors/releases/download/5.1.0-stable/godotopenxrvendorsaddon.zip",
+                          "size":  48136648,
+                          "sha256":  "6a838dbdf4115549e4511ebee0da9a5dcc8f9f6258d4cc2f2ee57a907a3e2911",
+                          "verified":  "GitHub release asset digest == the lead\u0027s download (_tools/dl/vendors.zip), 2026-11-08",
+                          "licence":  "MIT (plugin); Apache-2.0 (Khronos loader); Oculus SDK License (addons/godotopenxrvendors/meta/LICENSE-SDK)",
+                          "extract":  "addons_src/godotopenxrvendors",
+                          "strip":  "asset",
+                          "note":  "used by the public repo, which does not commit the addon\u0027s binaries; the private repo keeps its committed copy"
+                      },
+                      {
+                          "id":  "mingit",
+                          "version":  "2.56.1.2",
+                          "url":  "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip",
+                          "size":  52686313,
+                          "sha256":  "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28",
+                          "verified":  "GitHub release asset digest, 2026-12-23 (used by UPDATE.bat only)",
+                          "licence":  "GPL-2.0",
+                          "extract":  "git"
+                      }
+                  ],
+    "nativedb":  {
+                     "_doc":  "alloc8or's native names, downloaded at convert time and never shipped (no licence); release/wizard.ps1 -Step nativedb",
+                     "id":  "nativedb",
+                     "url":  "https://raw.githubusercontent.com/alloc8or/gta5-nativedb-data/424fb51b089049a9fbcebcc641500b1d44d255b4/natives.json",
+                     "size":  2778701,
+                     "sha256":  "d13c7e8d627dfe4eab11ba1c25b3621562ceebfe68b0fb5cfc0644d47469b441",
+                     "verified":  "the file the 12-22 release packs were built with; its git blob is the one at this commit, 2026-12-23"
+                 },
+    "sdkmanager":  {
+                       "_doc":  "Installed with \u003cwork\u003e/tools/android-sdk/cmdline-tools/latest/bin/sdkmanager.bat --sdk_root=\u003cwork\u003e/tools/android-sdk after the player accepts the licences; sdkmanager checks each package\u0027s own SHA-1 from Google\u0027s repository manifest.",
+                       "packages":  [
+                                        "platform-tools",
+                                        "build-tools;36.1.0",
+                                        "platforms;android-36"
+                                    ],
+                       "platform_tools_version":  "37.0.1",
+                       "from_source_only":  [
+                                                "ndk;29.0.14206865",
+                                                "cmake;3.10.2.4988404"
+                                            ]
+                   },
+    "python_packages":  {
+                            "_doc":  "release/requirements.lock: exact versions, binary wheels only (pip --only-binary=:all:). Hashes are recorded into \u003cwork\u003e/tools/lock.json on first install until the lock carries --hash lines (release/pin_downloads.ps1).",
+                            "lock":  "release/requirements.lock"
+                        },
+    "engine_assets":  {
+                          "_doc":  "Our own prebuilt binaries, published as release assets (no game data: Godot 4.7.2 + our patches, and our GDExtensions). release/make_engine_assets.ps1 packs them from a build and writes the hashes here. -EngineFrom \u003clocal zip\u003e or -FromSource instead of the download.",
+                          "engine":  "qc27",
+                          "godot":  "4.7.2-stable",
+                          "patches":  [
+                                          "0003",
+                                          "0005",
+                                          "0009",
+                                          "0010",
+                                          "0011",
+                                          "0012",
+                                          "0013",
+                                          "0014",
+                                          "0015",
+                                          "0018",
+                                          "0019",
+                                          "0020",
+                                          "0021",
+                                          "0024",
+                                          "0025",
+                                          "0026",
+                                          "0027",
+                                          "0032",
+                                          "0033"
+                                      ],
+                          "asset":  "questcity-engine-qc27-4.7.2.zip",
+                          "url":  "https://github.com/wayfindervr-oss/OpenFive/releases/download/v0.1.0/questcity-engine-qc27-4.7.2.zip",
+                          "sha256":  "a68a96e42fe9fe07010ca891431b7f079e1f25f80db0c1c4cd91ed386a0fbf3a",
+                          "contents":  {
+                                           "templates/android_debug.apk":  {
+                                                                               "size":  30837586,
+                                                                               "sha256":  "7df6909e248ab82662cc28fa18246eba2c064b067d7fb3ebeb04dcc4bfade7dc"
+                                                                           },
+                                           "templates/android_release.apk":  {
+                                                                                 "size":  26380638,
+                                                                                 "sha256":  "4411be6cdac69372d2f66d367c8f7f812c19cb8c470b4f8d98e9444e821e7d76"
+                                                                             },
+                                           "templates/android_source.zip":  {
+                                                                                "size":  50859356,
+                                                                                "sha256":  "0541c40ff4e50c802d05108f474637d05416d1da8b5edb16b163b901c5a2633e"
+                                                                            },
+                                           "templates/version.txt":  {
+                                                                         "size":  14,
+                                                                         "sha256":  "024ca961fa1c2d2143b679ff7277844eb75a52f728722cf381897feb18d0ae81"
+                                                                     }
+                                       },
+                          "contents_measured":  "the lead\u0027s _tools/godot_custom/qc27/templates, 2026-12-23",
+                          "native":  {
+                                         "_doc":  "built from this release\u0027s scripts/*/native sources",
+                                         "scripts/script_vm/bin/libysc.android.template_release.arm64.so":  {
+                                                                                                                "size":  682064,
+                                                                                                                "sha256":  "b31ea95f7630c20fb313ceda2869d7632436dcab351d1b17895f79bbf51d73a4"
+                                                                                                            },
+                                         "scripts/ui/as/bin/libavm1.android.template_release.arm64.so":  {
+                                                                                                             "size":  1257992,
+                                                                                                             "sha256":  "259d093b3a54d2900bb890daa41c1713baf5b95c9a6012826232eb01a3749a22"
+                                                                                                         },
+                                         "scripts/script_vm/bin/libysc.windows.template_debug.x86_64.dll":  {
+                                                                                                                "size":  604672,
+                                                                                                                "sha256":  "b163e718e2036aad62a33c0f2f3d7c678cc4c5406a935a86e21c356333d65dad"
+                                                                                                            },
+                                         "scripts/ui/as/bin/libavm1.windows.template_debug.x86_64.dll":  {
+                                                                                                             "size":  767488,
+                                                                                                             "sha256":  "191a507134d100106348e4b3fdc44ba7273a3210620235820df4727f0984905a"
+                                                                                                         }
+                                     }
+                      }
+}

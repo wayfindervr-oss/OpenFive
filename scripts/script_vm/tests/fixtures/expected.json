@@ -1,0 +1,201 @@
+{
+ "fx_arith": {
+  "globals": {},
+  "labels": {},
+  "natives": [],
+  "threads": {
+   "fx_arith": {
+    "error": "",
+    "state": "killed",
+    "statics": [
+     2,
+     -3,
+     -2147483648,
+     {
+      "f": 3.375
+     },
+     4,
+     0,
+     1,
+     -1,
+     4080,
+     -112,
+     {
+      "f": -2.5
+     },
+     1,
+     1075838976,
+     {
+      "f": 3.5
+     },
+     {
+      "f": 1.0
+     }
+    ]
+   }
+  }
+ },
+ "fx_calls": {
+  "globals": {},
+  "labels": {},
+  "natives": [],
+  "threads": {
+   "fx_calls": {
+    "error": "",
+    "state": "killed",
+    "statics": [
+     36,
+     120,
+     15
+    ]
+   }
+  }
+ },
+ "fx_flow": {
+  "globals": {},
+  "labels": {},
+  "natives": [],
+  "threads": {
+   "fx_flow": {
+    "error": "",
+    "state": "killed",
+    "statics": [
+     1105,
+     1
+    ]
+   }
+  }
+ },
+ "fx_globals": {
+  "globals": {
+   "262144": 77,
+   "262145": 22,
+   "262146": 33,
+   "3": 5
+  },
+  "labels": {},
+  "natives": [],
+  "threads": {
+   "fx_globals": {
+    "error": "",
+    "state": "killed",
+    "statics": [
+     33,
+     5
+    ]
+   }
+  }
+ },
+ "fx_memory": {
+  "globals": {},
+  "labels": {},
+  "natives": [],
+  "threads": {
+   "fx_memory": {
+    "error": "",
+    "state": "killed",
+    "statics": [
+     3,
+     43,
+     42,
+     42,
+     {
+      "f": 2.0
+     },
+     {
+      "f": 3.0
+     },
+     9,
+     165,
+     2,
+     0,
+     0,
+     0,
+     5,
+     5,
+     {
+      "f": -2.0
+     },
+     {
+      "f": -4.0
+     },
+     {
+      "f": -6.0
+     }
+    ]
+   }
+  }
+ },
+ "fx_strings": {
+  "globals": {},
+  "labels": {
+   "label1": "abc42main",
+   "label3": "ABCDEFG",
+   "label4": "-15"
+  },
+  "natives": [],
+  "threads": {
+   "fx_strings": {
+    "error": "",
+    "state": "killed",
+    "statics": [
+     669725655,
+     {
+      "i64": "7593470509118087777"
+     },
+     110,
+     {
+      "i64": "20061986658402881"
+     },
+     3485997
+    ]
+   }
+  }
+ },
+ "fx_threads": {
+  "globals": {
+   "5": 42,
+   "7": 363
+  },
+  "labels": {},
+  "natives": [
+   "BUILTIN::START_NEW_SCRIPT_WITH_ARGS",
+   "TEST::GET_VEC",
+   "TEST::SUM3",
+   "BUILTIN::WAIT",
+   "BUILTIN::WAIT",
+   "BUILTIN::WAIT",
+   "BUILTIN::WAIT",
+   "BUILTIN::WAIT",
+   "MISC::GET_GAME_TIMER",
+   "SYSTEM::TERMINATE_THIS_THREAD"
+  ],
+  "threads": {
+   "fx_child": {
+    "error": "",
+    "state": "killed",
+    "statics": [
+     0,
+     7
+    ]
+   },
+   "fx_threads": {
+    "error": "",
+    "state": "killed",
+    "statics": [
+     2,
+     {
+      "f": 4.0
+     },
+     {
+      "f": 1.0
+     },
+     {
+      "f": 3.0
+     },
+     6
+    ]
+   }
+  }
+ }
+}

@@ -1,0 +1,565 @@
+QuestCity patch 0010 (11-06, engine FPS round): hybrid mono far field for the Mobile renderer's multiview eye pass.
+
+With QC_MONO_FAR=<split m> in the environment (read every 30 frames; unset or 0 = off, the stock path exactly), every
+geometry instance whose bounds lie wholly at least the split away from the camera (1 m hysteresis; not those whose
+surfaces read the screen / depth texture or use the stencil) is drawn once, before the eye pass, with the
+non-multiview shaders into a mono colour + depth target from the combined (centre) camera Godot already builds for
+XR culling (the scene UBO's cam projection, which the non-multiview shaders use: same UBO, lights, shadows, fog). The
+target has the eye buffer's formats (so the ubershader pipelines Godot compiles ahead of time for a one-view,
+separate-post-pass frame are the ones it binds) and the eyes' pixel density (QC_MONO_SCALE, default 1). The opaque and
+alpha lists keep their sorted order with the near elements first (a stable partition), so the eye pass draws the near
+range only. Two full-screen multiview draws put the far field into each eye, reprojected per pixel through the mono
+depth (QC_MONO_STEPS refinement steps, default 2): after the near opaques, the pixels whose four mono texels are all
+geometry, with their reprojected depth (depth test, conservative depth_less from a quad at the nearest depth a far
+instance can have); after the sky, the far edges and the far transparents over the sky, premultiplied, where only the
+sky is (early depth test). QC_MONO_STATS=<n> prints a [mono] line every n frames.
+Notes: converter/FORMATS.md ("Engine FPS round (11-06)").
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ -31,6 +31,8 @@
+ #include "render_forward_mobile.h"
+ 
+ #include "core/config/project_settings.h"
++#include "core/os/os.h"
++#include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
+ #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+ #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
+ #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+@@ -482,6 +484,12 @@
+ 			// This will not be available when rendering reflection probes.
+ 			rb_data = rb->get_custom_data(RB_SCOPE_MOBILE);
+ 		}
++	}
++	// QuestCity patch 0010: the mono far pass draws with the non-multiview shaders, which declare the screen / depth
++	// textures as 2D (no far instance reads them: those stay in the eye pass).
++	const bool qc_mono_set = qc_mono.uniforms_mono;
++	if (qc_mono_set) {
++		is_multiview = false;
+ 	}
+ 
+ 	// default render buffer and scene state uniform set
+@@ -632,7 +640,7 @@
+ 		u.binding = 9;
+ 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+ 		RID texture;
+-		if (rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH)) {
++		if (!qc_mono_set && rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH)) {
+ 			texture = rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH);
+ 		} else if (is_multiview) {
+ 			texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_DEPTH);
+@@ -646,7 +654,7 @@
+ 		RD::Uniform u;
+ 		u.binding = 10;
+ 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
+-		RID texture = rb_data.is_valid() ? rb->get_back_buffer_texture() : RID();
++		RID texture = (rb_data.is_valid() && !qc_mono_set) ? rb->get_back_buffer_texture() : RID();
+ 		if (texture.is_null()) {
+ 			if (is_multiview) {
+ 				texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_DEPTH);
+@@ -931,14 +939,31 @@
+ 	// Lightmaps need to be set up before _fill_render_list as it depends on them.
+ 	_setup_lightmaps(p_render_data, *p_render_data->lightmaps, p_render_data->scene_data->cam_transform);
+ 
++	// QuestCity patch 0010: hybrid mono far field (QC_MONO_FAR=<split m>). Off: nothing below changes.
++	_qc_mono_read_settings();
++	qc_mono.fill = qc_mono.split > 0.0f && rb_data.is_valid() && !is_reflection_probe && p_render_data->scene_data->view_count == 2 && !p_render_data->scene_data->cam_orthogonal && _qc_mono_init();
++	const bool qc_mono_filled = qc_mono.fill;
++
+ 	// fill our render lists early so we can find out if we use various features
+ 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR);
++	qc_mono.fill = false;
+ 	if (scene_state.used_opaque_stencil) {
+ 		render_list[RENDER_LIST_OPAQUE].sort_by_key_and_stencil();
+ 	} else {
+ 		render_list[RENDER_LIST_OPAQUE].sort_by_key();
+ 	}
+ 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
++
++	// QuestCity patch 0010: each list in its sorted order, the near (eye pass) elements first, the mono ones after.
++	uint32_t qc_near_opaque = render_list[RENDER_LIST_OPAQUE].elements.size();
++	uint32_t qc_near_alpha = render_list[RENDER_LIST_ALPHA].elements.size();
++	if (qc_mono_filled) {
++		qc_near_opaque = _qc_mono_partition(render_list[RENDER_LIST_OPAQUE]);
++		qc_near_alpha = _qc_mono_partition(render_list[RENDER_LIST_ALPHA]);
++	}
++	const uint32_t qc_mono_opaque = render_list[RENDER_LIST_OPAQUE].elements.size() - qc_near_opaque;
++	const uint32_t qc_mono_alpha = render_list[RENDER_LIST_ALPHA].elements.size() - qc_near_alpha;
++	const bool qc_mono_on = qc_mono_opaque + qc_mono_alpha > 0;
+ 
+ 	_fill_instance_data(RENDER_LIST_OPAQUE);
+ 	_fill_instance_data(RENDER_LIST_ALPHA);
+@@ -1231,6 +1256,96 @@
+ 
+ 		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, p_render_data, radiance_texture, samplers, true);
+ 
++		// QuestCity patch 0010: the far instances, once, from the combined camera (the scene UBO's cam projection, which
++		// the non-multiview shaders use), into a mono target sized to the eyes' pixel density.
++		RID qc_mono_color;
++		RID qc_mono_depth;
++		if (qc_mono_on) {
++			RENDER_TIMESTAMP("QC Mono Far");
++			RD::get_singleton()->draw_command_begin_label("QC Mono Far");
++			RenderSceneDataRD *sd = p_render_data->scene_data;
++			const Size2i eye_size = p_render_data->render_region.size.x > 0 ? Size2i(p_render_data->render_region.size) : rb->get_internal_size(); // (the part drawn: 0014's XR render region)
++			const Projection pm = sd->get_cam_projection();
++			const Projection pe0 = sd->get_view_projection(0);
++			const float sx = Math::abs(pe0.columns[0][0] / pm.columns[0][0]);
++			const float sy = Math::abs(pe0.columns[1][1] / pm.columns[1][1]);
++			const Size2i ms = Size2i(CLAMP(int(eye_size.x * sx * qc_mono.scale + 0.5f), 16, 8192), CLAMP(int(eye_size.y * sy * qc_mono.scale + 0.5f), 16, 8192));
++
++			static const StringName qc_ctx("qc_mono");
++			static const StringName qc_col("color");
++			static const StringName qc_dep("depth");
++			if (rb->has_texture(qc_ctx, qc_col)) {
++				const RD::TextureFormat tf = rb->get_texture_format(qc_ctx, qc_col);
++				if (int(tf.width) != ms.x || int(tf.height) != ms.y || tf.format != rb->get_base_data_format()) {
++					rb->clear_context(qc_ctx);
++				}
++			}
++			if (!rb->has_texture(qc_ctx, qc_col)) {
++				// The formats and usages of a single-view render buffer: the non-multiview pipelines Godot compiles ahead
++				// of time for the separate-post-pass case (FB format with no post pass) are the ones this pass binds.
++				const bool storage = _render_buffers_can_be_storage();
++				rb->create_texture(qc_ctx, qc_col, rb->get_base_data_format(), RenderSceneBuffersRD::get_color_usage_bits(false, false, storage), RD::TEXTURE_SAMPLES_1, ms, 1, 1, true, false);
++				rb->create_texture(qc_ctx, qc_dep, RenderSceneBuffersRD::get_depth_format(false, false, storage), RenderSceneBuffersRD::get_depth_usage_bits(false, false, storage), RD::TEXTURE_SAMPLES_1, ms, 1, 1, true, false);
++			}
++			qc_mono_color = rb->get_texture(qc_ctx, qc_col);
++			qc_mono_depth = rb->get_texture(qc_ctx, qc_dep);
++			RID mono_fb = FramebufferCacheRD::get_singleton()->get_cache(qc_mono_color, qc_mono_depth);
++
++			QcMonoUBO u;
++			for (uint32_t v = 0; v < 2; v++) {
++				const Projection pe = sd->get_view_projection(v);
++				RendererRD::MaterialStorage::store_camera(pe, u.eye[v]);
++				RendererRD::MaterialStorage::store_camera(pe.inverse(), u.inv_eye[v]);
++				const Vector3 o = sd->get_view_eye_offset(v);
++				u.eye_offset[v][0] = o.x;
++				u.eye_offset[v][1] = o.y;
++				u.eye_offset[v][2] = o.z;
++				u.eye_offset[v][3] = 0.0f;
++			}
++			RendererRD::MaterialStorage::store_camera(pm, u.mono);
++			RendererRD::MaterialStorage::store_camera(pm.inverse(), u.inv_mono);
++			u.params[0] = float(qc_mono.steps);
++			// The nearest view-space depth a far instance can reach: its bounds are >= split - 1 m away, and the view axis
++			// makes at most ~60 degrees with any ray in the Quest's field of view (cos 0.5; 0.45 with margin).
++			u.params[1] = MAX(0.05f, (qc_mono.split - 1.0f) * 0.45f);
++			u.params[2] = float(ms.x);
++			u.params[3] = float(ms.y);
++			u.params2[0] = float(eye_size.x);
++			u.params2[1] = float(eye_size.y);
++			u.params2[2] = 0.0f;
++			u.params2[3] = 0.0f;
++			RD::get_singleton()->buffer_update(qc_mono.ubo, 0, sizeof(QcMonoUBO), &u);
++
++			qc_mono.uniforms_mono = true;
++			RID mono_rp_opaque = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, p_render_data, radiance_texture, samplers, true);
++			RID mono_rp_alpha = qc_mono_alpha > 0 ? _setup_render_pass_uniform_set(RENDER_LIST_ALPHA, p_render_data, radiance_texture, samplers, true) : RID();
++			qc_mono.uniforms_mono = false;
++
++			Vector<Color> mono_clear;
++			mono_clear.push_back(Color(0, 0, 0, 0));
++			RD::DrawListID mdl = RD::get_singleton()->draw_list_begin(mono_fb, RD::DRAW_CLEAR_ALL, mono_clear, 0.0f, 0, Rect2(), breadcrumb);
++			RD::FramebufferFormatID mfmt = RD::get_singleton()->framebuffer_get_format(mono_fb);
++			if (qc_mono_opaque > 0) {
++				RenderListParameters mp(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, PASS_MODE_COLOR, mono_rp_opaque, base_specialization, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, 1);
++				mp.framebuffer_format = mfmt;
++				mp.subpass = 0;
++				_render_list(mdl, mfmt, &mp, qc_near_opaque, mp.element_count);
++			}
++			if (qc_mono_alpha > 0) {
++				RenderListParameters mp(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR_TRANSPARENT, mono_rp_alpha, base_specialization, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, 1);
++				mp.framebuffer_format = mfmt;
++				mp.subpass = 0;
++				_render_list(mdl, mfmt, &mp, qc_near_alpha, mp.element_count);
++			}
++			RD::get_singleton()->draw_list_end();
++			RD::get_singleton()->draw_command_end_label(); // QC Mono Far
++
++			qc_mono.frames++;
++			if (qc_mono.stats > 0 && (qc_mono.frames % uint64_t(qc_mono.stats)) == 1) {
++				print_line(vformat("[mono] split %.1f m: opaque %d eye / %d mono, alpha %d eye / %d mono, mono target %dx%d (eye %dx%d)", qc_mono.split, qc_near_opaque, qc_mono_opaque, qc_near_alpha, qc_mono_alpha, ms.x, ms.y, eye_size.x, eye_size.y));
++			}
++		}
++
+ 		// Set clear colors.
+ 		Vector<Color> c;
+ 		if (!load_color) {
+@@ -1269,7 +1384,14 @@
+ 			render_list_params.framebuffer_format = fb_format;
+ 			render_list_params.subpass = RD::get_singleton()->draw_list_get_current_pass(); // Should now always be 0.
+ 
+-			_render_list(draw_list, fb_format, &render_list_params, 0, render_list_params.element_count);
++			_render_list(draw_list, fb_format, &render_list_params, 0, qc_near_opaque); // (QuestCity 0010: the near range; all when off)
++		}
++
++		if (qc_mono_on && qc_mono_opaque > 0) {
++			// QuestCity patch 0010: the far pixels whose four mono texels are all geometry, with their reprojected depth.
++			RD::get_singleton()->draw_command_begin_label("QC Mono Composite");
++			_qc_mono_composite(draw_list, fb_format, RD::get_singleton()->draw_list_get_current_pass(), false, qc_mono_color, qc_mono_depth);
++			RD::get_singleton()->draw_command_end_label();
+ 		}
+ 
+ 		RD::get_singleton()->draw_command_end_label(); //Render Opaque
+@@ -1282,6 +1404,13 @@
+ 			sky.draw_sky(draw_list, rb, p_render_data->environment, framebuffer, time, inverse_luminance_multiplier, sky_brightness_multiplier);
+ 
+ 			RD::get_singleton()->draw_command_end_label(); // Draw Sky
++		}
++
++		if (qc_mono_on) {
++			// QuestCity patch 0010: far edges and far transparents over the sky, blended (premultiplied) where only the sky is.
++			RD::get_singleton()->draw_command_begin_label("QC Mono Edges");
++			_qc_mono_composite(draw_list, fb_format, RD::get_singleton()->draw_list_get_current_pass(), true, qc_mono_color, qc_mono_depth);
++			RD::get_singleton()->draw_command_end_label();
+ 		}
+ 
+ 		if (merge_transparent_pass) {
+@@ -1296,7 +1425,7 @@
+ 				render_list_params.framebuffer_format = fb_format;
+ 				render_list_params.subpass = RD::get_singleton()->draw_list_get_current_pass(); // Should now always be 0.
+ 
+-				_render_list(draw_list, fb_format, &render_list_params, 0, render_list_params.element_count);
++				_render_list(draw_list, fb_format, &render_list_params, 0, qc_near_alpha); // (QuestCity 0010: the near range)
+ 
+ 				RD::get_singleton()->draw_command_end_label(); // Render Transparent Subpass
+ 			}
+@@ -1366,7 +1495,7 @@
+ 				render_list_params.subpass = RD::get_singleton()->draw_list_get_current_pass(); // Should now always be 0.
+ 
+ 				draw_list = RD::get_singleton()->draw_list_begin(framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0, p_render_data->render_region, breadcrumb);
+-				_render_list(draw_list, fb_format, &render_list_params, 0, render_list_params.element_count);
++				_render_list(draw_list, fb_format, &render_list_params, 0, qc_near_alpha); // (QuestCity 0010: the near range)
+ 				RD::get_singleton()->draw_list_end();
+ 
+ 				RD::get_singleton()->draw_command_end_label(); // Render Transparent Pass
+@@ -1397,6 +1526,104 @@
+ }
+ 
+ /* these are being called from RendererSceneRenderRD::_pre_opaque_render */
++
++/* QuestCity patch 0010: hybrid mono far field */
++
++void RenderForwardMobile::_qc_mono_read_settings() {
++	const uint64_t frame = RSG::rasterizer->get_frame_number();
++	if (qc_mono.read_frame != 0 && frame >= qc_mono.read_frame && frame - qc_mono.read_frame < 30) {
++		return;
++	}
++	qc_mono.read_frame = frame == 0 ? 1 : frame;
++	OS *os = OS::get_singleton();
++	const String split = os->get_environment("QC_MONO_FAR");
++	qc_mono.split = split.is_empty() ? 0.0f : MAX(0.0f, float(split.to_float()));
++	const String scale = os->get_environment("QC_MONO_SCALE");
++	qc_mono.scale = scale.is_empty() ? 1.0f : CLAMP(float(scale.to_float()), 0.25f, 2.0f);
++	const String steps = os->get_environment("QC_MONO_STEPS");
++	qc_mono.steps = steps.is_empty() ? 2 : CLAMP(int(steps.to_int()), 0, 8);
++	const String stats = os->get_environment("QC_MONO_STATS");
++	qc_mono.stats = stats.is_empty() ? 0 : MAX(0, int(stats.to_int()));
++}
++
++bool RenderForwardMobile::_qc_mono_init() {
++	if (qc_mono.init) {
++		return true;
++	}
++	if (qc_mono.failed) {
++		return false;
++	}
++	if (!RendererCompositorRD::get_singleton()->is_xr_enabled() || !RD::get_singleton()->has_feature(RD::SUPPORTS_MULTIVIEW)) {
++		qc_mono.failed = true;
++		return false;
++	}
++	Vector<String> modes;
++	modes.push_back("\n"); // full far pixels, with depth
++	modes.push_back("\n#define QC_MODE_EDGE\n"); // edges and transparents over the sky
++	qc_mono.shader.initialize(modes);
++	qc_mono.shader_version = qc_mono.shader.version_create();
++	RID full = qc_mono.shader.version_get_shader(qc_mono.shader_version, 0);
++	RID edge = qc_mono.shader.version_get_shader(qc_mono.shader_version, 1);
++	if (full.is_null() || edge.is_null()) {
++		ERR_PRINT("QuestCity 0010: the mono far composite shader did not compile; mono far field off.");
++		qc_mono.failed = true;
++		return false;
++	}
++
++	RD::PipelineDepthStencilState ds;
++	ds.enable_depth_test = true;
++	ds.enable_depth_write = true;
++	ds.depth_compare_operator = RD::COMPARE_OP_GREATER;
++	qc_mono.pipeline_full.setup(full, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), ds, RD::PipelineColorBlendState::create_disabled(), 0);
++
++	RD::PipelineDepthStencilState ds_edge = ds;
++	ds_edge.enable_depth_write = false;
++	RD::PipelineColorBlendState bs = RD::PipelineColorBlendState::create_blend();
++	bs.attachments.write[0].src_color_blend_factor = RD::BLEND_FACTOR_ONE;
++	bs.attachments.write[0].dst_color_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
++	bs.attachments.write[0].src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
++	bs.attachments.write[0].dst_alpha_blend_factor = RD::BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
++	qc_mono.pipeline_edge.setup(edge, RD::RENDER_PRIMITIVE_TRIANGLES, RD::PipelineRasterizationState(), RD::PipelineMultisampleState(), ds_edge, bs, 0);
++
++	qc_mono.ubo = RD::get_singleton()->uniform_buffer_create(sizeof(QcMonoUBO));
++	qc_mono.init = true;
++	print_line("QuestCity 0010: mono far field ready.");
++	return true;
++}
++
++uint32_t RenderForwardMobile::_qc_mono_partition(RenderList &p_list) {
++	// Stable: the elements not drawn mono first, the mono ones after, each in the list's sorted order.
++	thread_local LocalVector<GeometryInstanceSurfaceDataCache *> mono;
++	mono.clear();
++	uint32_t near_count = 0;
++	for (uint32_t i = 0; i < p_list.elements.size(); i++) {
++		GeometryInstanceSurfaceDataCache *e = p_list.elements[i];
++		if (e->owner->qc_mono) {
++			mono.push_back(e);
++		} else {
++			p_list.elements[near_count++] = e;
++		}
++	}
++	for (uint32_t i = 0; i < mono.size(); i++) {
++		p_list.elements[near_count + i] = mono[i];
++	}
++	return near_count;
++}
++
++void RenderForwardMobile::_qc_mono_composite(RD::DrawListID p_draw_list, RD::FramebufferFormatID p_fb_format, uint32_t p_subpass, bool p_edge, RID p_color, RID p_depth) {
++	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
++	RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
++	RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
++	RID shader = qc_mono.shader.version_get_shader(qc_mono.shader_version, p_edge ? 1 : 0);
++	RD::Uniform u_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ linear, p_color }));
++	RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest, p_depth }));
++	RD::Uniform u_ubo(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 2, qc_mono.ubo);
++	RID set = UniformSetCacheRD::get_singleton()->get_cache(shader, 0, u_color, u_depth, u_ubo);
++	PipelineCacheRD &pipeline = p_edge ? qc_mono.pipeline_edge : qc_mono.pipeline_full;
++	RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline.get_render_pipeline(RD::INVALID_ID, p_fb_format, false, p_subpass));
++	RD::get_singleton()->draw_list_bind_uniform_set(p_draw_list, set, 0);
++	RD::get_singleton()->draw_list_draw(p_draw_list, false, 1, 3);
++}
+ 
+ void RenderForwardMobile::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, bool p_open_pass, bool p_close_pass, bool p_clear_region, RenderingServerTypes::RenderInfo *p_render_info, const Transform3D &p_main_cam_transform) {
+ 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+@@ -2274,6 +2501,18 @@
+ 			Vector3 surface_distance = Vector3(0.0, 0.0, 0.0).max(aabb_min - camera_position).max(camera_position - aabb_max);
+ 
+ 			lod_distance = surface_distance.length();
++		}
++
++		if (qc_mono.fill && p_render_list == RENDER_LIST_OPAQUE) {
++			// QuestCity patch 0010: an instance whose bounds lie wholly past the split (1 m hysteresis) is drawn once, in the
++			// mono far pass, unless one of its surfaces reads the screen / depth texture or uses the stencil.
++			bool far = lod_distance >= qc_mono.split + (inst->qc_mono ? -1.0f : 1.0f);
++			for (GeometryInstanceSurfaceDataCache *s = surf; far && s; s = s->next) {
++				if (s->flags & (GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL)) {
++					far = false;
++				}
++			}
++			inst->qc_mono = far;
+ 		}
+ 
+ 		while (surf) {
+@@ -3620,6 +3859,14 @@
+ }
+ 
+ RenderForwardMobile::~RenderForwardMobile() {
++	// QuestCity patch 0010
++	if (qc_mono.init) {
++		if (qc_mono.ubo.is_valid()) {
++			RD::get_singleton()->free_rid(qc_mono.ubo);
++		}
++		qc_mono.shader.version_free(qc_mono.shader_version);
++		qc_mono.init = false;
++	}
+ 	RSG::light_storage->directional_shadow_atlas_set_size(0);
+ 
+ 	if (ltc.lut1_texture.is_valid()) {
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+@@ -34,6 +34,8 @@
+ #include "servers/rendering/multi_uma_buffer.h"
+ #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
+ #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
++#include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
++#include "servers/rendering/renderer_rd/shaders/effects/qc_mono_composite.glsl.gen.h"
+ 
+ #define RB_SCOPE_MOBILE SNAME("mobile")
+ 
+@@ -562,6 +564,8 @@
+ 		uint32_t decals_count = 0;
+ 		RendererRD::ForwardID decals[MAX_RDL_CULL];
+ 
++		bool qc_mono = false; // QuestCity patch 0010: drawn in the mono far pass this frame (kept for the hysteresis)
++
+ 		GeometryInstanceSurfaceDataCache *surface_caches = nullptr;
+ 
+ 		// do we use this?
+@@ -591,6 +595,38 @@
+ 	/* Rendering */
+ 
+ 	virtual void _render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) override;
++
++	/* QuestCity patch 0010: hybrid mono far field (QC_MONO_FAR=<metres>; unset or 0 = off, the stock path). */
++	struct QcMonoUBO {
++		float inv_eye[2][16];
++		float eye[2][16];
++		float mono[16];
++		float inv_mono[16];
++		float eye_offset[2][4];
++		float params[4];
++		float params2[4];
++	};
++	struct QcMonoFar {
++		float split = 0.0; // metres; instances whose bounds are all at least this far are drawn mono
++		float scale = 1.0; // mono target resolution x the eye's pixel density
++		int steps = 2; // depth refinement steps of the reprojection
++		int stats = 0; // print a [mono] line every N frames (0: never)
++		uint64_t read_frame = 0;
++		bool fill = false; // set around the main pass's list fill
++		bool init = false;
++		bool failed = false;
++		QcMonoCompositeShaderRD shader;
++		RID shader_version;
++		PipelineCacheRD pipeline_full;
++		PipelineCacheRD pipeline_edge;
++		RID ubo;
++		bool uniforms_mono = false; // _setup_render_pass_uniform_set: build the set for the non-multiview mono pass
++		uint64_t frames = 0;
++	} qc_mono;
++	void _qc_mono_read_settings();
++	bool _qc_mono_init();
++	static uint32_t _qc_mono_partition(RenderList &p_list);
++	void _qc_mono_composite(RD::DrawListID p_draw_list, RD::FramebufferFormatID p_fb_format, uint32_t p_subpass, bool p_edge, RID p_color, RID p_depth);
+ 
+ 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;
+ 	virtual void _render_uv2(const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) override;
+diff --git a/servers/rendering/renderer_rd/shaders/effects/qc_mono_composite.glsl b/servers/rendering/renderer_rd/shaders/effects/qc_mono_composite.glsl
+new file mode 100644
+--- /dev/null
++++ b/servers/rendering/renderer_rd/shaders/effects/qc_mono_composite.glsl
+@@ -0,0 +1,125 @@
++#[vertex]
++
++#version 450
++
++#VERSION_DEFINES
++
++// QuestCity patch 0010: hybrid mono far field. The far instances are drawn once, from the combined (centre) camera,
++// into a mono colour + depth target; this full-screen pass puts them into each eye of the multiview eye pass,
++// reprojected through the mono depth (per-pixel parallax), behind the near content by the depth test.
++
++#extension GL_EXT_multiview : enable
++
++layout(set = 0, binding = 2, std140) uniform QcMono {
++	mat4 inv_eye[2]; // eye clip (Vulkan, reverse Z) -> main view space
++	mat4 eye[2]; // main view space -> eye clip
++	mat4 mono; // main view space -> mono clip
++	mat4 inv_mono; // mono clip -> main view space
++	vec4 eye_offset[2]; // eye origin in main view space
++	vec4 params; // x: refinement steps, y: quad view distance (m, mode A), z: mono width, w: mono height
++	vec4 params2; // x: eye width, y: eye height
++}
++qc;
++
++void main() {
++	vec2 base_arr[3] = vec2[](vec2(-1.0, -1.0), vec2(-1.0, 3.0), vec2(3.0, -1.0));
++	vec2 pos = base_arr[gl_VertexIndex];
++#ifdef QC_MODE_EDGE
++	// Edges and far transparents over the sky: only where the stored depth is still the clear value (the sky drew there).
++	gl_Position = vec4(pos, 1e-6, 1.0);
++#else
++	// Full far pixels: the quad sits at the nearest depth any far instance can have, so that (with depth_less on the
++	// written depth) near content in front of it can reject the fragment before the shader runs.
++	vec4 c = qc.eye[gl_ViewIndex] * vec4(0.0, 0.0, -qc.params.y, 1.0);
++	gl_Position = vec4(pos, clamp(c.z / c.w, 0.0, 1.0), 1.0);
++#endif
++}
++
++#[fragment]
++
++#version 450
++
++#VERSION_DEFINES
++
++#extension GL_EXT_multiview : enable
++
++layout(set = 0, binding = 0) uniform sampler2D mono_color; // linear
++layout(set = 0, binding = 1) uniform sampler2D mono_depth; // nearest
++
++layout(set = 0, binding = 2, std140) uniform QcMono {
++	mat4 inv_eye[2];
++	mat4 eye[2];
++	mat4 mono;
++	mat4 inv_mono;
++	vec4 eye_offset[2];
++	vec4 params;
++	vec4 params2;
++}
++qc;
++
++#ifdef QC_MODE_EDGE
++layout(early_fragment_tests) in;
++#else
++layout(depth_less) out float gl_FragDepth;
++#endif
++
++layout(location = 0) out vec4 frag_color;
++
++vec2 qc_mono_uv(vec3 p) {
++	vec4 c = qc.mono * vec4(p, 1.0);
++	return (c.xy / c.w) * 0.5 + 0.5;
++}
++
++float qc_mono_view_z(vec2 uv, float d) {
++	vec4 q = qc.inv_mono * vec4(uv * 2.0 - 1.0, d, 1.0);
++	return q.z / q.w;
++}
++
++void main() {
++	uint v = gl_ViewIndex;
++	vec2 ndc = (gl_FragCoord.xy / qc.params2.xy) * 2.0 - 1.0;
++	vec4 pf = qc.inv_eye[v] * vec4(ndc, 0.0, 1.0); // the eye ray's far-plane point
++	vec3 o = qc.eye_offset[v].xyz;
++	vec3 dir = pf.xyz / pf.w - o;
++
++	// Start at the far plane (a pure rotation), then walk to the surface the mono depth holds there.
++	vec2 uvm = qc_mono_uv(o + dir);
++	float d = textureLod(mono_depth, uvm, 0.0).r;
++	int steps = int(qc.params.x);
++	for (int i = 0; i < steps; i++) {
++		if (d <= 0.0) {
++			break;
++		}
++		float z = qc_mono_view_z(uvm, d);
++		uvm = qc_mono_uv(o + dir * ((z - o.z) / dir.z));
++		d = textureLod(mono_depth, uvm, 0.0).r;
++	}
++
++	// Coverage of the four texels the bilinear colour fetch blends: the mono target is cleared to (0, 0, 0, 0), depth 0.
++	vec4 dg = textureGather(mono_depth, uvm, 0); // texels (0,1) (1,1) (1,0) (0,0)
++	vec4 ag = textureGather(mono_color, uvm, 3);
++	vec2 f = fract(uvm * qc.params.zw - 0.5);
++	vec4 w = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
++	bvec4 geo = greaterThan(dg, vec4(0.0));
++	bool full = all(geo);
++	// Opaque far texels count as covered whatever alpha their material wrote (cutouts write alpha >= threshold).
++	vec4 a_eff = mix(ag, vec4(1.0), vec4(geo));
++	float alpha = dot(w, a_eff);
++	vec3 rgb = textureLod(mono_color, uvm, 0.0).rgb; // premultiplied by coverage (cleared texels are 0)
++
++#ifdef QC_MODE_EDGE
++	if (full || alpha <= 0.0) {
++		discard;
++	}
++	frag_color = vec4(rgb, clamp(alpha, 0.0, 1.0));
++#else
++	if (!full) {
++		discard;
++	}
++	float dn = max(max(dg.x, dg.y), max(dg.z, dg.w)); // the nearest of the four (reverse Z)
++	float z = qc_mono_view_z(uvm, dn);
++	vec4 ce = qc.eye[v] * vec4(o + dir * ((z - o.z) / dir.z), 1.0);
++	gl_FragDepth = clamp(ce.z / ce.w, 0.0, 1.0);
++	frag_color = vec4(rgb, 1.0);
++#endif
++}

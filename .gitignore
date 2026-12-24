@@ -1,0 +1,21 @@
+# OpenFive: converted data, tools, builds and keys never go into the repository
+_tools/
+.godot/
+build/
+gamedata/
+captures/
+bar/
+*.apk
+*.aab
+*.keystore
+*.jks
+export_credentials.cfg
+android/build/
+**/__pycache__/
+.pytest_cache/
+.scratch/
+/shader_bake/
+release/.work_location
+release/.terms_accepted
+addons/godotopenxrvendors/
+addons/**/~*.TMP

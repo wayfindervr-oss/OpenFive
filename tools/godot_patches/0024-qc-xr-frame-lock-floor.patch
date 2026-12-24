@@ -1,0 +1,103 @@
+QuestCity patch 0024 (11-11): the frame lock's latency estimate is steered by where the frames land (on top of 0013).
+
+Headset 11-11 (jet flight, [qc_lock] lines): 5 s windows with 105-295 frames a slot EARLY (59-67 fps) followed by
+windows with up to half the frames a slot LATE while sleeping 10-12 ms a frame, on a main thread of 11-14 ms. 0013
+estimated the runtime's latency L as the last window's lowest (predicted display time - xrWaitFrame's return time):
+a window in which every call slept to its target only ever saw L + half a vsync, so the next window called on the
+slot boundary (early frames); a wait that blocked returned late and read under L, so the next window called late.
+(A first try, L = the lowest display - CALL time ever seen, read too low on the headset: every frame alternated
+between the slot and the one after, 36 fps standing still; never shipped.)
+
+Here: L starts from the first window's lowest lead and is then steered: a frame that slept to its target and landed
+a slot early moves it a quarter vsync (called later from then on); a frame that slept, whose xrWaitFrame returned
+within 1.5 ms, and landed a slot late moves it an eighth of a vsync the other way. Frames that did not sleep and
+blocked waits say nothing about L; each window the estimate is held within half a vsync under and a quarter over
+that window's lowest lead. A "[qc_lock] steer" line each window in which it moved. QC_OLD_LOCK_FLOOR=1 in
+the environment: 0013's estimate.
+
+diff --git a/modules/openxr/openxr_api.cpp b/modules/openxr/openxr_api.cpp
+index ff91438..40a69ef 100644
+--- a/modules/openxr/openxr_api.cpp
++++ b/modules/openxr/openxr_api.cpp
+@@ -2365,6 +2365,12 @@ static struct QcFrameLock {
+ 	int64_t rt_period = 0; // the runtime's predictedDisplayPeriod of the last frame (the real vsync)
+ 	int64_t rt_period_min = INT64_MAX;
+ 	int64_t rt_period_max = 0;
++	// patch 0024: the latency estimate steered by where the frames land
++	int64_t steer_floor = INT64_MAX; // us; starts from the first window's lowest lead
++	uint64_t call_usec = 0; // when xrWaitFrame was called for the frame in flight
++	uint64_t slept_this = 0; // how long the lock slept before that call, us
++	uint32_t steer_later = 0; // times a frame that had slept landed a slot early (the estimate was too high)
++	uint32_t steer_sooner = 0; // times a frame that had slept, its wait not blocked, landed a slot late (too low)
+ } qc_lock;
+ 
+ bool OpenXRAPI::process() {
+@@ -2414,16 +2420,28 @@ bool OpenXRAPI::process() {
+ 		// The runtime predicts the first vsync it can still reach from when xrWaitFrame is called (its latency L, the
+ 		// lowest lead): calling at R + N vsyncs + (last lead - L) - half a vsync lands mid-way in the window whose slot
+ 		// is N vsyncs after the last frame's.
+-		const int64_t floor = qc_lock.lead_floor != INT64_MAX ? qc_lock.lead_floor : qc_lock.last_lead;
++		// QuestCity patch 0024: 0013's L (the last 5 s window's lowest lead) drifts: a window of calls that all slept to
++		// their target only saw L + half a vsync (the next window called on the slot boundary: bursts of frames a slot
++		// early), a blocked wait read under L (the next window called late: frames a slot late). Here L starts from
++		// the first window's lowest lead and is then steered by where the frames land (below, after xrWaitFrame).
++		// QC_OLD_LOCK_FLOOR=1: 0013's estimate.
++		static const bool qc_old_floor = OS::get_singleton()->get_environment("QC_OLD_LOCK_FLOOR") == "1";
++		int64_t floor = qc_lock.lead_floor != INT64_MAX ? qc_lock.lead_floor : qc_lock.last_lead;
++		if (!qc_old_floor && qc_lock.steer_floor != INT64_MAX) {
++			floor = qc_lock.steer_floor;
++		}
++		qc_lock.slept_this = 0;
+ 		const int64_t off_ns = CLAMP(qc_interval + (qc_lock.last_lead - floor) * 1000 - qc_period / 2, qc_interval - qc_period, qc_interval + qc_period / 2);
+ 		const uint64_t target = qc_lock.last_return_usec + (uint64_t)(off_ns / 1000);
+ 		const uint64_t now = OS::get_singleton()->get_ticks_usec();
+ 		if (now < target && target - now < 200000) {
+ 			OS::get_singleton()->delay_usec(target - now);
+ 			qc_lock.slept_usec += target - now;
++			qc_lock.slept_this = target - now;
+ 		}
+ 	}
+ 
++	qc_lock.call_usec = OS::get_singleton()->get_ticks_usec();
+ 	XrResult result = xrWaitFrame(session, &frame_wait_info, &frame_state);
+ 	if (qc_on && XR_SUCCEEDED(result) && frame_state.predictedDisplayTime > 0) {
+ 		const uint64_t ret = OS::get_singleton()->get_ticks_usec();
+@@ -2443,6 +2461,20 @@ bool OpenXRAPI::process() {
+ 			if (step < qc_interval - qc_period / 2) {
+ 				qc_lock.early++;
+ 			}
++			// patch 0024: a frame that slept to its target and still landed a slot early was called too soon (L is
++			// lower than estimated: a quarter vsync later from now on); one that slept, whose wait returned at once,
++			// and landed a slot late was called too late (an eighth of a vsync sooner). Frames that did not sleep (the
++			// main thread was late itself) and blocked waits say nothing about L.
++			if (qc_lock.steer_floor != INT64_MAX && qc_lock.slept_this > 300) {
++				const int64_t p_us = qc_period / 1000;
++				if (n < qc_vsyncs) {
++					qc_lock.steer_floor -= p_us / 4;
++					qc_lock.steer_later++;
++				} else if (n > qc_vsyncs && ret - qc_lock.call_usec < 1500) {
++					qc_lock.steer_floor += p_us / 8;
++					qc_lock.steer_sooner++;
++				}
++			}
+ 		}
+ 		qc_lock.last_return_usec = ret;
+ 		qc_lock.last_display = frame_state.predictedDisplayTime;
+@@ -2461,9 +2493,17 @@ bool OpenXRAPI::process() {
+ 			const int64_t keep_period = qc_lock.rt_period;
+ 			const int64_t keep_lead = qc_lock.last_lead;
+ 			const int64_t keep_floor = qc_lock.lead_min;
++			// (bounded each window by this window's lowest lead, which lies between L less a blocked wait and L + half a
++			// vsync: headset 11-11, unbounded, the steering crept 19 ms one way through a loading screen and the lock
++			// stopped sleeping for the drive after it)
++			const int64_t keep_steer = qc_lock.steer_floor != INT64_MAX ? CLAMP(qc_lock.steer_floor, qc_lock.lead_min - qc_period / 2000, qc_lock.lead_min + qc_period / 4000) : qc_lock.lead_min;
++			if (qc_lock.steer_later + qc_lock.steer_sooner > 0) {
++				print_line(vformat("[qc_lock] steer: later %d, sooner %d, latency estimate %d us (0013's would be %d)", qc_lock.steer_later, qc_lock.steer_sooner, keep_steer, keep_floor));
++			}
+ 			qc_lock = QcFrameLock();
+ 			qc_lock.last_lead = keep_lead;
+ 			qc_lock.lead_floor = keep_floor;
++			qc_lock.steer_floor = keep_steer;
+ 			qc_lock.last_return_usec = keep_ret;
+ 			qc_lock.last_display = keep_display;
+ 			qc_lock.rt_period = keep_period;

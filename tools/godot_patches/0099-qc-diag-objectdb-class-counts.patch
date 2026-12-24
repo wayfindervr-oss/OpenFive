@@ -1,0 +1,97 @@
+diff --git a/modules/objectdb_profiler/snapshot_collector.cpp b/modules/objectdb_profiler/snapshot_collector.cpp
+--- a/modules/objectdb_profiler/snapshot_collector.cpp
++++ b/modules/objectdb_profiler/snapshot_collector.cpp
+@@ -33,6 +33,11 @@
+ #include "core/core_bind.h"
+ #include "core/debugger/engine_debugger.h"
+ #include "core/io/compression.h"
++#include "core/object/script_language.h"
++#include "modules/modules_enabled.gen.h"
++#ifdef MODULE_GDSCRIPT_ENABLED
++#include "modules/gdscript/gdscript.h"
++#endif
+ #include "core/os/time.h"
+ #include "core/version.h"
+ #include "scene/main/node.h"
+@@ -162,6 +167,81 @@ Error SnapshotCollector::parse_message(void *p_user, const String &p_msg, const
+ 		if (end >= pending_snapshots[request_id].size()) {
+ 			pending_snapshots.erase(request_id);
+ 		}
++	} else if (p_msg == "qc_class_counts") {
++		// QuestCity diagnostic patch 0099 (desktop only, never shipped): the live objects counted by class and script,
++		// without reading any property (the full snapshot calls every getter and can crash on a game's objects).
++		LocalVector<ObjectID> ids;
++		ids.reserve(ObjectDB::get_object_count());
++		ObjectDB::debug_objects(
++				[](Object *p_obj, void *p_user_data) {
++					((LocalVector<ObjectID> *)p_user_data)->push_back(p_obj->get_instance_id());
++				},
++				(void *)&ids);
++		HashMap<String, int> counts;
++		for (const ObjectID &oid : ids) {
++			Object *obj = ObjectDB::get_instance(oid);
++			if (obj == nullptr) {
++				continue;
++			}
++			String key = obj->get_class();
++			ScriptInstance *si = obj->get_script_instance();
++			if (si != nullptr && si->get_script().is_valid()) {
++				String sp = si->get_script()->get_path();
++#ifdef MODULE_GDSCRIPT_ENABLED
++				GDScript *gs = Object::cast_to<GDScript>(si->get_script().ptr());
++				if (sp.is_empty() && gs != nullptr) {
++					sp = gs->get_fully_qualified_name().replace("res://", "");
++				}
++#endif
++				key += "(" + (sp.is_empty() ? String("?") : sp.get_file()) + ")";
++			} else if (obj->get_script().get_type() == Variant::OBJECT) {
++				key += " (script, no instance)";
++			} else if (key == "RefCounted") {
++				// a bare RefCounted: its first meta key and its reference count tell where it comes from
++				List<StringName> metas;
++				obj->get_meta_list(&metas);
++				RefCounted *rc = Object::cast_to<RefCounted>(obj);
++				key += vformat(" {meta %s, refs %d}", metas.is_empty() ? String("-") : String(metas.front()->get()),
++						rc != nullptr ? MIN(rc->get_reference_count(), 3) : -1);
++			}
++			Resource *res = Object::cast_to<Resource>(obj);
++			if (res != nullptr && si == nullptr) {
++				// where a resource comes from: its file's folder (4 levels), "sub" for a sub-resource, or no path
++				String rp = res->get_path();
++				if (rp.is_empty()) {
++					key += " [no path]";
++					// a runtime material: its shader's file (ShaderMaterial) or its albedo texture's folder
++					Ref<Resource> inner;
++					if (key.begins_with("ShaderMaterial")) {
++						inner = obj->get("shader");
++					} else if (key.begins_with("StandardMaterial3D") || key.begins_with("ORMMaterial3D")) {
++						inner = obj->get("albedo_texture");
++					}
++					if (inner.is_valid()) {
++						String ip = inner->get_path().get_slice("::", 0);
++						key += " <" + (ip.is_empty() ? String("runtime") : (key.begins_with("ShaderMaterial") ? ip.get_file() : ip.get_base_dir().replace("res://gamedata/", ""))) + ">";
++					}
++				} else {
++					PackedStringArray parts = rp.get_slice("::", 0).replace("res://", "").split("/");
++					String dir;
++					for (int i = 0; i < MIN(parts.size() - 1, 4); i++) {
++						dir += parts[i] + "/";
++					}
++					key += " [" + dir + (rp.contains("::") ? " sub" : "") + "]";
++				}
++			}
++			Node *node = Object::cast_to<Node>(obj);
++			if (node != nullptr && !node->is_inside_tree()) {
++				key += node->get_parent() == nullptr ? " [orphan root]" : " [orphan]";
++			}
++			counts[key] = counts.has(key) ? counts[key] + 1 : 1;
++		}
++		Dictionary d;
++		for (const KeyValue<String, int> &kv : counts) {
++			d[kv.key] = kv.value;
++		}
++		Array resp = { p_args.is_empty() ? Variant(0) : p_args[0], d, Memory::get_mem_usage() };
++		EngineDebugger::get_singleton()->send_message("snapshot:qc_class_counts", resp);
+ 	} else {
+ 		r_captured = false;
+ 	}

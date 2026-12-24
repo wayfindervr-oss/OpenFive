@@ -1,0 +1,68 @@
+QuestCity patch 0018 (11-10, main-thread round 3): a small physics step runs on the calling thread.
+
+GodotStep3D::step hands the constraint setup and the island solve of EVERY step to the WorkerThreadPool as two
+high-priority group tasks and waits for each. In a drive (5-15 bodies, a few constraints) the work is microseconds;
+the wait is a wake-up of every pool thread and a sleep until the last has reported back. Device profile (Quest 3,
+simpleperf --trace-offcpu, real drive's freeway leg): the main thread is off the CPU 62 ms a second in
+WorkerThreadPool::wait_for_group_task_completion under GodotStep3D::step, against 7 ms a second ON the CPU in the
+whole of GodotPhysicsServer3D::step. With physics/3d/solver/qc_inline_group_max (default 64; 0 = stock) or fewer
+constraints both loops run where they are called; above it the pool is used as before. The elements are
+independent, so the results are the same. Notes: converter/FORMATS.md "Main-thread round 3 (11-10)".
+diff --git a/modules/godot_physics_3d/godot_step_3d.cpp b/modules/godot_physics_3d/godot_step_3d.cpp
+index f8ddf5e0..2b35b22a 100644
+--- a/modules/godot_physics_3d/godot_step_3d.cpp
++++ b/modules/godot_physics_3d/godot_step_3d.cpp
+@@ -32,6 +32,7 @@
+ 
+ #include "godot_constraint_3d.h"
+ 
++#include "core/config/project_settings.h"
+ #include "core/object/worker_thread_pool.h"
+ #include "core/os/os.h"
+ 
+@@ -344,8 +345,25 @@ void GodotStep3D::step(GodotSpace3D *p_space, real_t p_delta) {
+ 	/* SETUP CONSTRAINTS / PROCESS COLLISIONS */
+ 
+ 	uint32_t total_constraint_count = all_constraints.size();
+-	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep3D::_setup_constraint, nullptr, total_constraint_count, -1, true, SNAME("Physics3DConstraintSetup"));
+-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
++	// QuestCity patch 0018: a small step runs on the calling thread. Stock hands every step's constraint setup and
++	// island solve to the worker pool as two group tasks and waits for each: with a handful of bodies the work is
++	// microseconds, the wait is a wake-up of every pool thread and a sleep until the last one has reported back (on
++	// the Quest 3: 62 of the main thread's 296 ms/s off the CPU in a drive, most of a 2.7 ms step). The elements
++	// are independent (one constraint, one island), so the result is the same on one thread. Above
++	// physics/3d/solver/qc_inline_group_max constraints (default 64; 0 = stock) the pool is used as before.
++	static int qc_inline_max = -1;
++	if (unlikely(qc_inline_max < 0)) {
++		qc_inline_max = GLOBAL_DEF(PropertyInfo(Variant::INT, "physics/3d/solver/qc_inline_group_max", PROPERTY_HINT_RANGE, "0,4096,1"), 64);
++	}
++	WorkerThreadPool::GroupID group_task = WorkerThreadPool::INVALID_TASK_ID;
++	if (total_constraint_count <= (uint32_t)qc_inline_max) {
++		for (uint32_t constraint_index = 0; constraint_index < total_constraint_count; ++constraint_index) {
++			_setup_constraint(constraint_index);
++		}
++	} else {
++		group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep3D::_setup_constraint, nullptr, total_constraint_count, -1, true, SNAME("Physics3DConstraintSetup"));
++		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
++	}
+ 
+ 	{ //profile
+ 		profile_endtime = OS::get_singleton()->get_ticks_usec();
+@@ -364,8 +382,15 @@ void GodotStep3D::step(GodotSpace3D *p_space, real_t p_delta) {
+ 
+ 	// WARNING: `_solve_island` modifies the constraint islands for optimization purpose,
+ 	// their content is not reliable after these calls and shouldn't be used anymore.
+-	group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep3D::_solve_island, nullptr, island_count, -1, true, SNAME("Physics3DConstraintSolveIslands"));
+-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
++	if (total_constraint_count <= (uint32_t)qc_inline_max) {
++		// QuestCity patch 0018 (above): the islands of a small step, here.
++		for (uint32_t island_index = 0; island_index < island_count; ++island_index) {
++			_solve_island(island_index);
++		}
++	} else {
++		group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &GodotStep3D::_solve_island, nullptr, island_count, -1, true, SNAME("Physics3DConstraintSolveIslands"));
++		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
++	}
+ 
+ 	{ //profile
+ 		profile_endtime = OS::get_singleton()->get_ticks_usec();

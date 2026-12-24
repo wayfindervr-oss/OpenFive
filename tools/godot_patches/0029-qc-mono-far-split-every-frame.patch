@@ -1,0 +1,38 @@
+QuestCity patch 0029 (11-12, GPU and jet round): the mono far field's split is read every frame (on top of 0010 / 0015).
+
+Patch 0015 reads rendering/qc_mono_far_split with the environment switches, every 30 frames: a step of the GPU
+governor (scripts/core/gpu_governor.gd: the split nearer under GPU load) showed up to 30 frames (0.67 s at 45 fps)
+after it was taken, each of them a frame over the 22.2 ms frame. Here the setting, once a script has set it >= 0, is
+read every frame (one locked ProjectSettings lookup on the render thread); QC_MONO_FAR / QC_MONO_SCALE / QC_MONO_STEPS /
+QC_MONO_STATS / QC_CLUSTER_CULL keep their 30 frames. rendering/qc_mono_far_read_patch is a marker scripts can test
+(the governor then waits 8 frames after a mono step instead of 40). With the setting unset or negative nothing changes.
+Notes: converter/FORMATS.md ("GPU and jet (11-12)").
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ -1577,6 +1577,16 @@
+ void RenderForwardMobile::_qc_mono_read_settings() {
+ 	const uint64_t frame = RSG::rasterizer->get_frame_number();
+ 	if (qc_mono.read_frame != 0 && frame >= qc_mono.read_frame && frame - qc_mono.read_frame < 30) {
++		// QuestCity patch 0029: the split a script set (rendering/qc_mono_far_split >= 0, patch 0015) is read every
++		// frame, so a GPU governor's step shows in the next frame instead of up to 30 frames later; the environment
++		// switches keep their 30 frames.
++		ProjectSettings *qc_ps_now = ProjectSettings::get_singleton();
++		if (qc_ps_now) {
++			const double qc_split_now = (double)qc_ps_now->get_setting("rendering/qc_mono_far_split", -1.0);
++			if (qc_split_now >= 0.0) {
++				qc_mono.split = float(qc_split_now);
++			}
++		}
+ 		return;
+ 	}
+ 	qc_mono.read_frame = frame == 0 ? 1 : frame;
+@@ -4005,6 +4015,8 @@
+ 	// QuestCity patch 0015: a marker scripts can test (ProjectSettings.has_setting): this engine has the mono far field
+ 	// (patch 0010) and reads its split from rendering/qc_mono_far_split.
+ 	GLOBAL_DEF_INTERNAL("rendering/qc_mono_far_patch", 15);
++	// QuestCity patch 0029: a marker: rendering/qc_mono_far_split is read every frame.
++	GLOBAL_DEF_INTERNAL("rendering/qc_mono_far_read_patch", 29);
+ 
+ 	disable_ubershaders = RD::get_singleton()->get_driver_workarounds().disable_ubershaders;
+ 	if (disable_ubershaders) {

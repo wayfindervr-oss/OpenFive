@@ -1,0 +1,91 @@
+; Engine configuration file.
+; QuestCity — open-world crime sandbox for Meta Quest 3.
+
+config_version=5
+
+[application]
+
+config/name="QuestCity"
+config/description="Open-world crime sandbox for Meta Quest 3."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.7", "Mobile")
+config/project_settings_override="/sdcard/Android/data/com.questcity.game/files/override.cfg"
+
+[audio]
+
+driver/mix_rate=48000
+
+[autoload]
+
+QcEnv="*res://scripts/core/qc_env.gd"
+Game="*res://scripts/core/game.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/vsync/vsync_mode=0
+
+[input]
+
+move_forward={"deadzone": 0.2, "events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":false,"keycode":0,"physical_keycode":87,"key_label":0,"unicode":0,"location":0,"echo":false,"script":null)]}
+move_back={"deadzone": 0.2, "events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":false,"keycode":0,"physical_keycode":83,"key_label":0,"unicode":0,"location":0,"echo":false,"script":null)]}
+move_left={"deadzone": 0.2, "events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":false,"keycode":0,"physical_keycode":65,"key_label":0,"unicode":0,"location":0,"echo":false,"script":null)]}
+move_right={"deadzone": 0.2, "events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":false,"keycode":0,"physical_keycode":68,"key_label":0,"unicode":0,"location":0,"echo":false,"script":null)]}
+sprint={"deadzone": 0.2, "events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":false,"keycode":0,"physical_keycode":4194325,"key_label":0,"unicode":0,"location":0,"echo":false,"script":null)]}
+interact={"deadzone": 0.2, "events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":false,"keycode":0,"physical_keycode":69,"key_label":0,"unicode":0,"location":0,"echo":false,"script":null)]}
+fire={"deadzone": 0.2, "events": [Object(InputEventMouseButton,"resource_local_to_scene":false,"resource_name":"","device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"button_mask":0,"position":Vector2(0, 0),"global_position":Vector2(0, 0),"factor":1.0,"button_index":1,"canceled":false,"pressed":false,"double_click":false,"script":null)]}
+phone={"deadzone": 0.2, "events": [Object(InputEventKey,"resource_local_to_scene":false,"resource_name":"","device":-1,"window_id":0,"alt_pressed":false,"shift_pressed":false,"ctrl_pressed":false,"meta_pressed":false,"pressed":false,"keycode":0,"physical_keycode":80,"key_label":0,"unicode":0,"location":0,"echo":false,"script":null)]}
+
+[physics]
+
+common/physics_ticks_per_second=72
+3d/solver/qc_inline_group_max=64
+
+[rendering]
+
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+driver/threads/thread_model.android=2
+driver/threads/qc_wake_bytes=8192
+limits/skeleton/qc_skip_unchanged_binds=true
+textures/vram_compression/import_etc2_astc=true
+textures/default_filters/anisotropic_filtering_level=4
+anti_aliasing/quality/msaa_3d=0
+lights_and_shadows/directional_shadow/size=2048
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=0
+reflections/reflection_atlas/reflection_size=512
+reflections/reflection_atlas/reflection_size.mobile=256
+reflections/reflection_atlas/reflection_count=4
+rendering_device/pipeline_cache/save_chunk_size_mb=1.0
+rendering_device/vulkan/qc_vma_block_size_mb=64
+rendering_device/vulkan/qc_vma_free_empty_blocks=true
+rendering_device/vulkan/qc_skip_multiview_shadow_pipelines=true
+rendering_device/vulkan/qc_merge_single_light_variants=true
+reflections/sky_reflections/texture_array_reflections.editor_hint=false
+shading/overrides/force_lambert_over_burley.editor_hint=true
+
+[threading]
+
+worker_pool/max_threads.android=12
+worker_pool/low_priority_thread_ratio.android=0.5
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/questcity_shader_bake/plugin.cfg")
+
+[xr]
+
+openxr/enabled=true
+openxr/reference_space=2
+openxr/foveation_level=0
+openxr/foveation_dynamic=false
+openxr/startup_alert=false
+openxr/extensions/hand_tracking=true
+openxr/extensions/meta/application_space_warp=true
+openxr/extensions/meta/composition_layer_settings=true
+shaders/enabled=true
+
+[debug]
+
+settings/gdscript/always_track_call_stacks=true

@@ -1,0 +1,66 @@
+# Known issues (0.1)
+
+OpenFive 0.1 is an early preview. This file lists what is missing or limited, so you know before you start a build
+that takes most of a day.
+
+## Scope
+
+* **Not every mission works.** Free roam is the most finished part. Many story missions play through, but some stall,
+  miss assets or break at specific stages. Strangers and Freaks, odd jobs and random events are partly done. Expect to
+  hit missions that can't be finished yet.
+* **Story mode only.** There is no GTA Online and there never will be.
+* **The default game aims to match GTA V.** Some optional modes (realism fuel, physical reloading, hand pickup) are
+  extras, listed as such in the pause menu. Some of them are on by default.
+
+## Picture
+
+* **Some indoor places are too dark.** In places without daylight (metro stations, road tunnels, the police station
+  lobby and similar), the lamps light the furniture and details but not the main walls and floors.
+* **The prologue's vault wall is missing.** The wall your crew blows open isn't drawn before the blast, so you can see
+  into the vault, and there is a gap in the ceiling beside it. A few other walls and doors that break in missions may be
+  missing in the same way.
+
+## Performance
+
+* **The frame rate drops below 72 when it gets busy.** These are averages from a few test runs on a Quest 3 at the
+  Normal preset: about 70 fps standing in the city, 46 to 53 fps firing a rifle or pistol by day and 42 to 48 fps by
+  night, 52 to 53 fps driving by day and 41 to 45 fps driving by night. The headset smooths this out, but you will
+  notice it in shoot-outs and in the city at night.
+* **Short freezes remain.** Now and then a frame takes 0.1 to 0.2 seconds, for example at the first shot, when the
+  first police car arrives, or when a random event starts nearby.
+
+## Platform
+
+* **Windows only.** The wizard, the build tools and the key step all need Windows.
+* **Steam only.** Only GTA V Legacy from Steam, at build 1.0.3889.0, is supported. Epic and Rockstar Games Launcher
+  copies aren't recognised yet. GTA V Enhanced isn't supported.
+* **A new GTA V update stops the build.** The engine is tied to one game build (the script natives, globals and file
+  layout). After a Steam update, the wizard stops until a new OpenFive version supports that build.
+* **Quest 3 with 256 or 512 GB only.** The installed data is about 96 GB. The 128 GB Quest 3 and the Quest 3S
+  are not supported or tested.
+
+## The build
+
+* **0.1 has only been built on one PC.** The whole conversion was run from an empty folder there, and the tools, game
+  check and app steps on a bare Windows (Windows Sandbox). If a step fails on your PC, run the wizard again: it
+  continues from that step.
+* **The engine comes prebuilt.** The wizard downloads our Godot build from this repository's releases and checks its
+  SHA-256. `-FromSource` builds it with our patches instead; that needs the Visual Studio 2022 Build Tools and the
+  Android NDK, and adds 1 to 2 hours.
+* **The Python packages are fixed by version, not by hash.** Every other download is checked against a recorded
+  SHA-256 before it is used.
+* **Long and large.** Plan for about 550 GB of free disk and 12 to 16 hours on a fast PC. Most steps can resume, but
+  the world pack step (3 to 5 hours) restarts its current stage if interrupted.
+* **No police scanner audio.** There is no converter for it yet.
+* **Some story data comes from static lists.** The story pack's asset lists are worked out from the game's scripts on
+  your PC. They can include assets a mission never uses, and they may still miss some that a mission loads at run
+  time.
+
+## Saves and install
+
+* **Save transfer needs the debuggable app.** The app is built debuggable so that `TRANSFER_SAVES.bat` can reach its
+  private save folder (`adb run-as`).
+* **Keep your signing key.** An app signed with a different key can't update yours. The only way back is to uninstall
+  it, which deletes the saves unless you transfer them first.
+* **No uninstall script yet.** See "Uninstalling" in the README for the manual steps.
+* **Wi-Fi install isn't supported.** Use a USB-C cable.

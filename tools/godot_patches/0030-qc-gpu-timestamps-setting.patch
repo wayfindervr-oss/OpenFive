@@ -1,0 +1,51 @@
+QuestCity patch 0030 (11-12, GPU and jet round; measurement): the renderer's GPU timestamps as a run-time setting.
+
+Godot captures its per-pass GPU timestamps ("Render Shadows", "Render Opaque + Transparent + Tonemap", ...) only with
+the engine argument --gpu-profile or debug/settings/stdout/print_gpu_profile (which also prints a profile every
+second), or for the editor's profiler. The game's perf log has had columns for the shadow passes' and the eye pass's
+GPU time since 10-28 (scripts/core/render_thread.gd _pass_times: RenderingDevice.get_captured_timestamp_*), and they
+read 0 on the headset because nothing can turn the capture on there from the arguments file. Here
+rendering/qc_capture_gpu_timestamps (false) does: RenderingServerDefault::draw follows it at run time, so the game's
+`--engine-set=gputs=1` gives one run the split and every other run nothing (a few timestamp queries a frame while on).
+Notes: converter/FORMATS.md ("GPU and jet (11-12)").
+diff --git a/servers/rendering/rendering_server_default.cpp b/servers/rendering/rendering_server_default.cpp
+--- a/servers/rendering/rendering_server_default.cpp
++++ b/servers/rendering/rendering_server_default.cpp
+@@ -275,6 +275,9 @@
+ }
+ 
+ void RenderingServerDefault::init() {
++	// QuestCity patch 0030: the renderer's GPU timestamps captured without the once-a-second profile print (a
++	// script sets it; followed at run time in draw()).
++	GLOBAL_DEF("rendering/qc_capture_gpu_timestamps", false);
+ 	if (create_thread) {
+ 		print_verbose("RenderingServerWrapMT: Starting render thread");
+ 		DisplayServer::get_singleton()->release_rendering_thread();
+@@ -451,6 +454,16 @@
+ 	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
+ 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
+ 	changes = 0;
++	{
++		// QuestCity patch 0030: rendering/qc_capture_gpu_timestamps turns the timestamp capture on and off at run time
++		// (a version compare a frame); the profile print and the debugger's frame profiling are left as they are
++		// while the setting does not change.
++		const bool qc_ts = GLOBAL_GET_CACHED(bool, "rendering/qc_capture_gpu_timestamps");
++		if (qc_ts != qc_capture_ts_set) {
++			qc_capture_ts_set = qc_ts;
++			RSG::utilities->capturing_timestamps = qc_ts || print_gpu_profile;
++		}
++	}
+ 	if (create_thread) {
+ 		// QuestCity patch 0019 (perf integration 11-10): the setting is followed at run time (a version compare a
+ 		// frame), so one build runs with and without the batching (a script sets it: the game's --engine-set=).
+diff --git a/servers/rendering/rendering_server_default.h b/servers/rendering/rendering_server_default.h
+--- a/servers/rendering/rendering_server_default.h
++++ b/servers/rendering/rendering_server_default.h
+@@ -88,6 +88,7 @@
+ 	void _thread_exit();
+ 	void _thread_loop();
+ 	int32_t qc_wake_bytes_set = 0; // QuestCity patch 0019: the value of rendering/driver/threads/qc_wake_bytes in use.
++	bool qc_capture_ts_set = false; // QuestCity patch 0030: the value of rendering/qc_capture_gpu_timestamps in use.
+ 
+ 	void _draw(bool p_swap_buffers, double frame_step);
+ 	void _run_post_draw_steps();

@@ -1,0 +1,55 @@
+QuestCity patch 0015 (11-10, GPU round 2): the mono far field's split as a project setting, and a marker (on top of
+0010 / 0011).
+
+Patch 0010 reads its split from the QC_MONO_FAR environment switch. A script that moves the split at run time
+(scripts/core/gpu_governor.gd: nearer under GPU load) sets rendering/qc_mono_far_split instead: a value >= 0 wins over
+the environment (0 = off), read every 30 frames like the environment's; unset or negative = the environment's, as
+before. rendering/qc_mono_far_patch is a marker scripts can test (ProjectSettings.has_setting).
+Notes: converter/FORMATS.md ("GPU round 2 (11-10)").
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ -941,6 +941,16 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
+ 
+ 	// QuestCity patch 0010: hybrid mono far field (QC_MONO_FAR=<split m>). Off: nothing below changes.
+ 	_qc_mono_read_settings();
++	if (qc_mono.stats > 0 && rb_data.is_valid() && !is_reflection_probe && p_render_data->scene_data->view_count == 2) {
++		// QuestCity patch 0015: QC_MONO_STATS also prints what the eye pass draws into (the XR render region: the vendors
++		// plugin's dynamic resolution or the GPU governor set it), mono far field on or off.
++		static uint64_t qc_eye_frames = 0;
++		if ((qc_eye_frames++ % uint64_t(qc_mono.stats)) == 0) {
++			const Size2i qc_full = rb->get_internal_size();
++			const Rect2i qc_reg = p_render_data->render_region;
++			print_line(vformat("[eye] buffer %dx%d, render region %dx%d at %d,%d%s", qc_full.x, qc_full.y, qc_reg.size.x, qc_reg.size.y, qc_reg.position.x, qc_reg.position.y, qc_reg.size.x > 0 ? "" : " (none: the whole buffer)"));
++		}
++	}
+ 	qc_mono.fill = qc_mono.split > 0.0f && rb_data.is_valid() && !is_reflection_probe && p_render_data->scene_data->view_count == 2 && !p_render_data->scene_data->cam_orthogonal && _qc_mono_init();
+ 	const bool qc_mono_filled = qc_mono.fill;
+ 
+@@ -1555,6 +1565,15 @@ void RenderForwardMobile::_qc_mono_read_settings() {
+ 	qc_mono.stats = stats.is_empty() ? 0 : MAX(0, int(stats.to_int()));
+ 	const String clusters = os->get_environment("QC_CLUSTER_CULL");
+ 	qc_mono.clusters = clusters.is_empty() ? 0 : int(clusters.to_int());
++	// QuestCity patch 0015: the split from the project setting rendering/qc_mono_far_split once a script has set it to
++	// >= 0 (scripts/core/gpu_governor.gd moves it under load; 0 = off). Unset or negative: the environment's, as before.
++	ProjectSettings *qc_ps = ProjectSettings::get_singleton();
++	if (qc_ps) {
++		const double qc_split = (double)qc_ps->get_setting("rendering/qc_mono_far_split", -1.0);
++		if (qc_split >= 0.0) {
++			qc_mono.split = float(qc_split);
++		}
++	}
+ }
+ 
+ bool RenderForwardMobile::_qc_mono_init() {
+@@ -3915,6 +3934,10 @@ void RenderForwardMobile::_update_shader_quality_settings() {
+ RenderForwardMobile::RenderForwardMobile() {
+ 	singleton = this;
+ 
++	// QuestCity patch 0015: a marker scripts can test (ProjectSettings.has_setting): this engine has the mono far field
++	// (patch 0010) and reads its split from rendering/qc_mono_far_split.
++	GLOBAL_DEF_INTERNAL("rendering/qc_mono_far_patch", 15);
++
+ 	disable_ubershaders = RD::get_singleton()->get_driver_workarounds().disable_ubershaders;
+ 	if (disable_ubershaders) {
+ 		print_verbose("Ubershaders: Disabled");

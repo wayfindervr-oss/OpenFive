@@ -1,0 +1,17 @@
+diff --git a/drivers/vulkan/rendering_device_driver_vulkan.cpp b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+index 96d8dc3..c1b87fe 100644
+--- a/drivers/vulkan/rendering_device_driver_vulkan.cpp
++++ b/drivers/vulkan/rendering_device_driver_vulkan.cpp
+@@ -5396,8 +5396,10 @@ Vector<uint8_t> RenderingDeviceDriverVulkan::pipeline_cache_serialize() {
+ 	// Incomplete is OK because the cache may have grown since the size was queried (unless when exiting).
+ 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS && err != VK_INCOMPLETE, Vector<uint8_t>(), vformat("Couldn't get Vulkan pipeline cache data (VkResult error %d).", err));
+ 
+-	// The real buffer size may now be bigger than the updated current_size.
+-	// We take into account the new size but keep the buffer resized in a worst-case fashion.
++	// QuestCity: the driver may return less than it was asked for. The buffer is the file: with its old, larger size the
++	// file's length does not match the header's data_size, and pipeline_cache_create() ignores the whole cache at the next
++	// start (5 of 7 files of a Quest 3 were such). Trimmed to what the driver wrote.
++	pipelines_cache.buffer.resize(pipelines_cache.current_size + sizeof(PipelineCacheHeader));
+ 
+ 	PipelineCacheHeader *header = (PipelineCacheHeader *)pipelines_cache.buffer.ptrw();
+ 	header->data_size = pipelines_cache.current_size;

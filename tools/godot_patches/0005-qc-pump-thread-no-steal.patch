@@ -1,0 +1,89 @@
+QuestCity patch 0005 (11-04): the separate render thread's pump never runs other WorkerThreadPool tasks.
+
+Godot 4.7.2 runs the separate render thread as a WorkerThreadPool pump task (RenderingServerDefault::init) that
+waits for commands in WorkerThreadPool::yield(). _wait_collaboratively() hands a yielding thread any queued
+non-pump task, so the render thread runs resource-loader and script tasks. Until such a task returns, the render
+command queue is not flushed; when the task waits on anything that waits on the render thread (a worker's
+synchronous RenderingServer call, the main thread's frame sync, a load held by such a thread) every thread ends
+in a futex wait: the headset's frozen loading screen with thread_model 2. Here a pump thread only runs the task it
+awaits itself (its pipeline compilations, secondary command buffers, the pipeline cache save) when nobody has
+started it, is skipped by the wake-ups for queued work, and a thread's has_pump_task flag is restored after a
+nested task. Repro: scripts/tests/probe_render_pump_steal.gd. Notes: converter/FORMATS.md (render thread deadlock).
+diff --git a/core/object/worker_thread_pool.cpp b/core/object/worker_thread_pool.cpp
+index f5574c4..06efc66 100644
+--- a/core/object/worker_thread_pool.cpp
++++ b/core/object/worker_thread_pool.cpp
+@@ -59,6 +59,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
+ 	int pool_thread_index = thread_ids[Thread::get_caller_id()];
+ 	ThreadData &curr_thread = threads[pool_thread_index];
+ 	Task *prev_task = nullptr; // In case this is recursively called.
++	bool prev_has_pump_task = false; // QuestCity patch 0005: restored with prev_task.
+ 
+ 	bool safe_for_nodes_backup = is_current_thread_safe_for_nodes();
+ 	CallQueue *call_queue_backup = MessageQueue::get_singleton() != MessageQueue::get_main_singleton() ? MessageQueue::get_singleton() : nullptr;
+@@ -77,6 +78,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
+ 		task_mutex.lock();
+ 		p_task->pool_thread_index = pool_thread_index;
+ 		prev_task = curr_thread.current_task;
++		prev_has_pump_task = curr_thread.has_pump_task;
+ 		curr_thread.current_task = p_task;
+ 		curr_thread.has_pump_task = p_task->is_pump_task;
+ 		if (p_task->pending_notify_yield_over) {
+@@ -165,6 +167,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
+ #ifdef THREADS_ENABLED
+ 	{
+ 		curr_thread.current_task = prev_task;
++		curr_thread.has_pump_task = prev_has_pump_task;
+ 		if (low_priority) {
+ 			low_priority_threads_used--;
+ 
+@@ -318,6 +321,11 @@ void WorkerThreadPool::_notify_threads(const ThreadData *p_current_thread_data,
+ 		if (th.signaled) {
+ 			continue;
+ 		}
++		if (th.has_pump_task) {
++			// QuestCity patch 0005: a pump thread (the render thread) runs no other tasks (_wait_collaboratively):
++			// a wake-up spent on it would leave the task queued with the free threads asleep.
++			continue;
++		}
+ 		if (th.awaited_task) {
+ 			if (likely(&th != p_current_thread_data)) {
+ 				th.cond_var.notify_one();
+@@ -536,7 +544,36 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
+ 				}
+ 			}
+ 
+-			if (p_caller_pool_thread->pool->task_queue.first()) {
++			if (unlikely(p_caller_pool_thread->has_pump_task)) {
++				// QuestCity patch 0005: a thread running a pump task (the separate render thread's
++				// RenderingServerDefault::_thread_loop) must not pick up unrelated tasks while it waits. Stock does
++				// (only other pump tasks are skipped): while that task runs, the pump's command queue is not flushed,
++				// so a task that waits for anything which in turn waits for the pump (a worker's synchronous
++				// RenderingServer call, push_and_ret / push_and_sync; the main thread's frame sync; a resource load
++				// held by such a thread) never returns: every thread ends up in a futex wait. The only task it may
++				// run is the one it awaits itself, when nobody has started it (its own pipeline compilations,
++				// secondary command buffers, the pipeline cache save): that one cannot depend on the pump.
++				if (p_task != ThreadData::YIELDING && !p_task->completed && p_task->pool_thread_index == -1 && p_task->task_elem.in_list()) {
++					bool in_low_queue = false;
++					if (p_task->low_priority) {
++						for (SelfList<Task> *E = low_priority_task_queue.first(); E; E = E->next()) {
++							if (E == &p_task->task_elem) {
++								in_low_queue = true;
++								break;
++							}
++						}
++					}
++					if (in_low_queue) {
++						low_priority_task_queue.remove(&p_task->task_elem);
++						low_priority_threads_used++; // (given back in _process_task, as for a promoted task)
++					} else {
++						task_queue.remove(&p_task->task_elem);
++					}
++					task_to_process = p_task;
++				} else if (task_queue.first()) {
++					_notify_threads(p_caller_pool_thread, 1, 0);
++				}
++			} else if (p_caller_pool_thread->pool->task_queue.first()) {
+ 				task_to_process = task_queue.first()->self();
+ 				if ((p_task == ThreadData::YIELDING || p_caller_pool_thread->has_pump_task == true) && task_to_process->is_pump_task) {
+ 					task_to_process = nullptr;

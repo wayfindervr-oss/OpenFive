@@ -1,0 +1,22 @@
+QuestCity patch 0006 (11-04, primitives round): per-instance directional shadow split masks.
+
+An instance whose layer mask has bit 30 casts only into the first split of a directional light with two or more
+splits; bit 31, only into the later splits. Bits 30 / 31 lie above the 20 render layers that cameras, probes and
+light cull masks name (Godot's LAYER_CHECK ands the instance mask with the viewport's visible layers), so drawing
+and lighting are unchanged. Use (a measured proposal, not shipped): a map unit casts into the 40 m split from its own
+mesh and into the far split from its LOD model. Notes: converter/FORMATS.md ("Primitives round (11-04)").
+diff --git a/servers/rendering/renderer_scene_cull.cpp b/servers/rendering/renderer_scene_cull.cpp
+--- a/servers/rendering/renderer_scene_cull.cpp
++++ b/servers/rendering/renderer_scene_cull.cpp
+@@ -3239,6 +3239,11 @@
+ 
+ 			for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
+ 				for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
++					// QuestCity patch 0006: per-instance split masks on layer bits 30 / 31 (above the 20 layers any
++					// camera, probe or light cull mask names): bit 30 = the first split only, bit 31 = the later splits only.
++					if (cull_data.cull->shadows[j].cascade_count > 1 && (idata.layer_mask & (k == 0 ? (1u << 31) : (1u << 30)))) {
++						continue;
++					}
+ 					if (!light_culler->cull_directional_light(cull_data.scenario->instance_aabbs[i], j, k)) { // pass the cascade index
+ 						continue;
+ 					}

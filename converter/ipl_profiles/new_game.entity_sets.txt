@@ -1,0 +1,21 @@
+# Interior entity sets a new game's boot activates (the game's own building_controller applying a new save's
+# building states: ACTIVATE_INTERIOR_ENTITY_SET), probed with scripts/world/tools/ipl_probe.gd (600 frames, no save,
+# "final sets"). story_layers.write_json keeps those of the story pack's interiors as "new_game_sets": the story
+# interiors' sets before any script runs. "<interior>:<set>" names only (no game data).
+v_carshowroom:csr_beforemission
+v_carshowroom:shutter_open
+v_clotheslo:clotheslowcheap
+v_franklinshouse:locked
+v_franklins:v_57_franklinstuff
+v_gun2:gunstorehooks
+v_gun:gunclubwallhooks
+v_hospital:hospitaldoorsanim
+v_michael:v_michael_bed_tidy
+v_michael:v_michael_d_items
+v_michael:v_michael_l_items
+v_michael:v_michael_m_items
+v_michael:v_michael_s_items
+v_trevors:layer_debra_pic
+v_trevors:swap_clean_apt
+v_trevors:swap_mrjam_a
+v_trevors:swap_sofa_a

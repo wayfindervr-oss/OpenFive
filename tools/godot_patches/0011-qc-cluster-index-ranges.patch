@@ -1,0 +1,273 @@
+QuestCity patch 0011 (11-06, engine FPS round): index-range cluster culling within merged units (on top of 0010).
+
+A merged unit stays one draw per surface, but with QC_CLUSTER_CULL=1 in the environment the Mobile renderer's colour
+pass list fill tests the clusters of a clustered surface against the camera frustum (side planes, world space) and the
+draw covers only the index range from the first cluster in view to the last (a surface with none in view is not drawn).
+The clusters come with the mesh: a surface without bones whose bone AABBs begin with the header AABB position (7110,
+triangles per cluster, cluster count), size (1, 0, 0) carries the clusters' mesh-space bounds after it; cluster i is
+triangles [i * per, min((i + 1) * per, all)) of its index array (converter/godot/cluster_units.gd writes them).
+RenderingDevice gains draw_list_set_index_range_qc(first, count): a one-shot index sub-range for the next indexed
+draw. Shadow passes, LOD index arrays, skinned and multi-instance geometry draw whole. Off (unset or 0): the stock path.
+QC_MONO_STATS=<n> also prints a [clusters] line (triangles drawn of the clustered ones) every n frames.
+Notes: converter/FORMATS.md ("Engine FPS round (11-06)").
+diff --git a/servers/rendering/rendering_device.h b/servers/rendering/rendering_device.h
+--- a/servers/rendering/rendering_device.h
++++ b/servers/rendering/rendering_device.h
+@@ -1555,6 +1555,14 @@
+ 	void draw_list_set_push_constant(DrawListID p_list, const void *p_data, uint32_t p_data_size);
+ 
+ 	void draw_list_draw(DrawListID p_list, bool p_use_indices, uint32_t p_instances = 1, uint32_t p_procedural_vertices = 0);
++	// QuestCity patch 0011: the next indexed draw_list_draw draws indices [first, first + count) of the bound index
++	// array instead of all of them (count 0: all). Cleared by that draw.
++	void draw_list_set_index_range_qc(uint32_t p_first, uint32_t p_count) {
++		qc_index_first = p_first;
++		qc_index_count = p_count;
++	}
++	uint32_t qc_index_first = 0;
++	uint32_t qc_index_count = 0;
+ 	void draw_list_draw_indirect(DrawListID p_list, bool p_use_indices, RID p_buffer, uint32_t p_offset = 0, uint32_t p_draw_count = 1, uint32_t p_stride = 0);
+ 
+ 	void draw_list_set_viewport(DrawListID p_list, const Rect2 &p_rect);
+diff --git a/servers/rendering/rendering_device.cpp b/servers/rendering/rendering_device.cpp
+--- a/servers/rendering/rendering_device.cpp
++++ b/servers/rendering/rendering_device.cpp
+@@ -6128,7 +6128,17 @@
+ 				"Index amount (" + itos(to_draw) + ") must be a multiple of the amount of indices required by the render primitive (" + itos(draw_list.validation.pipeline_primitive_divisor) + ").");
+ #endif
+ 
+-		draw_graph.add_draw_list_draw_indexed(to_draw, p_instances, 0);
++		uint32_t first_index = 0;
++		if (qc_index_count > 0) {
++			// QuestCity patch 0011: a sub-range of the bound index array.
++			if (qc_index_first < to_draw) {
++				first_index = qc_index_first;
++				to_draw = MIN(qc_index_count, to_draw - qc_index_first);
++			}
++			qc_index_first = 0;
++			qc_index_count = 0;
++		}
++		draw_graph.add_draw_list_draw_indexed(to_draw, p_instances, first_index);
+ 	} else {
+ 		uint32_t to_draw;
+ 
+diff --git a/servers/rendering/renderer_rd/storage_rd/mesh_storage.h b/servers/rendering/renderer_rd/storage_rd/mesh_storage.h
+--- a/servers/rendering/renderer_rd/storage_rd/mesh_storage.h
++++ b/servers/rendering/renderer_rd/storage_rd/mesh_storage.h
+@@ -462,6 +462,29 @@
+ 		return s->index_count ? s->index_count : s->vertex_count;
+ 	}
+ 
++	// QuestCity patch 0011: a surface without bones whose bone AABBs start with the header AABB
++	// position (7110, triangles per cluster, cluster count), size (1, 0, 0) carries its clusters' bounds after it:
++	// cluster i holds the triangles [i * per, min((i + 1) * per, all)) of the index array, in mesh space.
++	_FORCE_INLINE_ const AABB *mesh_surface_get_qc_clusters(void *p_surface, uint32_t &r_count, uint32_t &r_tris_per_cluster) const {
++		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
++		r_count = 0;
++		r_tris_per_cluster = 0;
++		if ((s->format & RSE::ARRAY_FORMAT_BONES) || s->bone_aabbs.size() < 2 || s->index_count == 0) {
++			return nullptr;
++		}
++		const AABB &h = s->bone_aabbs[0];
++		if (h.position.x != 7110.0f || h.size.x != 1.0f || h.position.y < 1.0f) {
++			return nullptr;
++		}
++		uint32_t count = uint32_t(h.position.z);
++		if (count == 0 || count + 1 > uint32_t(s->bone_aabbs.size())) {
++			return nullptr;
++		}
++		r_count = count;
++		r_tris_per_cluster = uint32_t(h.position.y);
++		return s->bone_aabbs.ptr() + 1;
++	}
++
+ 	_FORCE_INLINE_ AABB mesh_surface_get_aabb(void *p_surface) {
+ 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+ 		return s->aabb;
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+@@ -468,6 +468,10 @@
+ 
+ 	// Cached data for drawing surfaces
+ 	struct GeometryInstanceSurfaceDataCache {
++		// QuestCity patch 0011: the eye pass's visible index range of a clustered surface (count 0: all), set by the
++		// colour pass's list fill, read by the colour / mono / motion-vector draws (never by shadow passes).
++		uint32_t qc_range_count = 0;
++		uint32_t qc_ranges[4][2]; // (first index, index count), QC_MAX_RANGES
+ 		enum {
+ 			FLAG_PASS_DEPTH = 1,
+ 			FLAG_PASS_OPAQUE = 2,
+@@ -597,6 +601,7 @@
+ 	virtual void _render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) override;
+ 
+ 	/* QuestCity patch 0010: hybrid mono far field (QC_MONO_FAR=<metres>; unset or 0 = off, the stock path). */
++	static constexpr uint32_t QC_MAX_RANGES = 4; // QuestCity patch 0011
+ 	struct QcMonoUBO {
+ 		float inv_eye[2][16];
+ 		float eye[2][16];
+@@ -622,6 +627,8 @@
+ 		RID ubo;
+ 		bool uniforms_mono = false; // _setup_render_pass_uniform_set: build the set for the non-multiview mono pass
+ 		uint64_t frames = 0;
++		int clusters = 0; // QuestCity patch 0011: QC_CLUSTER_CULL=<n> culls clustered surfaces to <= n visible index ranges (1-4)
++		uint64_t cl_drawn = 0, cl_total = 0, cl_skipped = 0;
+ 	} qc_mono;
+ 	void _qc_mono_read_settings();
+ 	bool _qc_mono_init();
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ -961,6 +961,15 @@
+ 		qc_near_opaque = _qc_mono_partition(render_list[RENDER_LIST_OPAQUE]);
+ 		qc_near_alpha = _qc_mono_partition(render_list[RENDER_LIST_ALPHA]);
+ 	}
++	if (qc_mono.clusters > 0 && qc_mono.stats > 0) {
++		static uint64_t qc_cl_frames = 0;
++		if ((qc_cl_frames++ % uint64_t(qc_mono.stats)) == 0) {
++			print_line(vformat("[clusters] last %d frames: %d of %d clustered triangles drawn (%.1f %%), %d surfaces skipped", qc_mono.stats, qc_mono.cl_drawn, qc_mono.cl_total, qc_mono.cl_total ? 100.0 * double(qc_mono.cl_drawn) / double(qc_mono.cl_total) : 0.0, qc_mono.cl_skipped));
++			qc_mono.cl_drawn = 0;
++			qc_mono.cl_total = 0;
++			qc_mono.cl_skipped = 0;
++		}
++	}
+ 	const uint32_t qc_mono_opaque = render_list[RENDER_LIST_OPAQUE].elements.size() - qc_near_opaque;
+ 	const uint32_t qc_mono_alpha = render_list[RENDER_LIST_ALPHA].elements.size() - qc_near_alpha;
+ 	const bool qc_mono_on = qc_mono_opaque + qc_mono_alpha > 0;
+@@ -1544,6 +1553,8 @@
+ 	qc_mono.steps = steps.is_empty() ? 2 : CLAMP(int(steps.to_int()), 0, 8);
+ 	const String stats = os->get_environment("QC_MONO_STATS");
+ 	qc_mono.stats = stats.is_empty() ? 0 : MAX(0, int(stats.to_int()));
++	const String clusters = os->get_environment("QC_CLUSTER_CULL");
++	qc_mono.clusters = clusters.is_empty() ? 0 : int(clusters.to_int());
+ }
+ 
+ bool RenderForwardMobile::_qc_mono_init() {
+@@ -2410,6 +2421,19 @@
+ 
+ 	RenderList *rl = &render_list[p_render_list];
+ 
++	// QuestCity patch 0011: the camera frustum (world space) for the clustered surfaces' index ranges, colour pass only.
++	const bool qc_clusters = qc_mono.clusters > 0 && p_render_list == RENDER_LIST_OPAQUE && p_pass_mode == PASS_MODE_COLOR && !p_render_data->scene_data->cam_orthogonal;
++	thread_local LocalVector<Plane> qc_planes;
++	if (qc_clusters) {
++		Vector<Plane> pl = p_render_data->scene_data->cam_projection.get_projection_planes(p_render_data->scene_data->cam_transform);
++		qc_planes.clear();
++		for (int i = 0; i < pl.size(); i++) {
++			if (i != Projection::PLANE_FAR) {
++				qc_planes.push_back(pl[i]);
++			}
++		}
++	}
++
+ 	// Parse any updates on our geometry, updates surface caches and such
+ 	_update_dirty_geometry_instances();
+ 
+@@ -2517,6 +2541,95 @@
+ 
+ 		while (surf) {
+ 			surf->sort.uses_lightmap = 0;
++
++			if (p_render_list == RENDER_LIST_OPAQUE && p_pass_mode == PASS_MODE_COLOR) {
++				surf->qc_range_count = 0;
++			}
++			if (qc_clusters) {
++				// QuestCity patch 0011: the clusters in view as at most QC_CLUSTER_CULL index ranges (runs of visible clusters,
++				// the closest runs merged until few enough are left); one range = from the first cluster in view to the last.
++				uint32_t ccount = 0;
++				uint32_t per = 0;
++				const AABB *cl = mesh_storage->mesh_surface_get_qc_clusters(surf->surface, ccount, per);
++				if (cl && !inst->mesh_instance.is_valid() && inst->instance_count <= 1) {
++					uint32_t runs[QC_MAX_RANGES + 1][2];
++					uint32_t nruns = 0;
++					const uint32_t max_ranges = CLAMP(uint32_t(qc_mono.clusters), 1u, uint32_t(QC_MAX_RANGES));
++					int first = -1;
++					int last = -1;
++					for (uint32_t c = 0; c < ccount; c++) {
++						const AABB wb = inst->transform.xform(cl[c]);
++						bool inside = true;
++						for (uint32_t p = 0; p < qc_planes.size(); p++) {
++							const Plane &pl = qc_planes[p];
++							const Vector3 v(pl.normal.x > 0 ? wb.position.x : wb.position.x + wb.size.x, pl.normal.y > 0 ? wb.position.y : wb.position.y + wb.size.y, pl.normal.z > 0 ? wb.position.z : wb.position.z + wb.size.z);
++							if (pl.distance_to(v) > 0.0f) {
++								inside = false;
++								break;
++							}
++						}
++						if (inside) {
++							if (first < 0) {
++								first = int(c);
++							}
++							if (nruns > 0 && runs[nruns - 1][1] == c) {
++								runs[nruns - 1][1] = c + 1;
++							} else {
++								if (nruns == max_ranges + 1) {
++									// merge the two runs with the smallest gap between them
++									uint32_t best = 0;
++									for (uint32_t r = 1; r + 1 < nruns; r++) {
++										if (runs[r + 1][0] - runs[r][1] < runs[best + 1][0] - runs[best][1]) {
++											best = r;
++										}
++									}
++									runs[best][1] = runs[best + 1][1];
++									for (uint32_t r = best + 1; r + 1 < nruns; r++) {
++										runs[r][0] = runs[r + 1][0];
++										runs[r][1] = runs[r + 1][1];
++									}
++									nruns--;
++								}
++								runs[nruns][0] = c;
++								runs[nruns][1] = c + 1;
++								nruns++;
++							}
++							last = int(c);
++						}
++					}
++					while (nruns > max_ranges) {
++						uint32_t best = 0;
++						for (uint32_t r = 1; r + 1 < nruns; r++) {
++							if (runs[r + 1][0] - runs[r][1] < runs[best + 1][0] - runs[best][1]) {
++								best = r;
++							}
++						}
++						runs[best][1] = runs[best + 1][1];
++						for (uint32_t r = best + 1; r + 1 < nruns; r++) {
++							runs[r][0] = runs[r + 1][0];
++							runs[r][1] = runs[r + 1][1];
++						}
++						nruns--;
++					}
++					const uint32_t all = mesh_storage->mesh_surface_get_vertices_drawn_count(surf->surface);
++					qc_mono.cl_total += all / 3;
++					if (first < 0) {
++						qc_mono.cl_skipped++;
++						surf = surf->next;
++						continue; // no cluster in view: no draw
++					}
++					uint32_t drawn = 0;
++					for (uint32_t r = 0; r < nruns; r++) {
++						const uint32_t i0 = runs[r][0] * per * 3;
++						const uint32_t i1 = MIN(runs[r][1] * per * 3, all);
++						surf->qc_ranges[r][0] = i0;
++						surf->qc_ranges[r][1] = i1 - i0;
++						drawn += i1 - i0;
++					}
++					surf->qc_range_count = (nruns == 1 && drawn == all) ? 0 : nruns;
++					qc_mono.cl_drawn += drawn / 3;
++				}
++			}
+ 
+ 			// LOD
+ 
+@@ -2924,6 +3037,12 @@
+ 				RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
+ 			} else if (indirect) {
+ 				RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
++			} else if (!shadow_pass && surf->qc_range_count > 0 && element_info.lod_index == 0 && index_array_rd.is_valid()) {
++				// QuestCity patch 0011: the clustered surface's visible index range(s), same state.
++				for (uint32_t r = 0; r < surf->qc_range_count; r++) {
++					RD::get_singleton()->draw_list_set_index_range_qc(surf->qc_ranges[r][0], surf->qc_ranges[r][1]);
++					RD::get_singleton()->draw_list_draw(draw_list, true, instance_count);
++				}
+ 			} else {
+ 				RD::get_singleton()->draw_list_draw(draw_list, index_array_rd.is_valid(), instance_count);
+ 			}

@@ -1,0 +1,75 @@
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ -31,6 +31,8 @@
+ #include "render_forward_mobile.h"
+ 
+ #include "core/config/project_settings.h"
++#include "core/io/file_access.h" // QuestCity patch 0004: user://qc_vma.cfg
++#include "core/os/os.h"
+ #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
+ #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
+ #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+@@ -50,6 +52,19 @@
+ 
+ using namespace RendererSceneRenderImplementation;
+ 
++// QuestCity patch 0004 (memory round 7): each draw's pipeline is specialized on its omni / spot / area light and
++// reflection probe counts as none / single / multiple. "Multiple" loops over the instance's slots until the first
++// unused one (0xFF), so with one light it runs the same single iteration as "single": the same shading from one
++// pipeline variant fewer. Merged, each count takes 2 values instead of 3 (4 omni x spot combinations instead of 9):
++// fewer pipelines compiled in play, each of which the Quest's driver holds CPU memory for (~0.6 MB a pipeline on the
++// 10-31 headset session). Stock behaviour by default; on with the project setting
++// rendering/rendering_device/vulkan/qc_merge_single_light_variants, the environment (QC_MERGE_LIGHTS=0|1: desktop A/B)
++// or user://qc_vma.cfg ("merge_lights=<0|1>": the headset's A/B through run-as).
++static bool qc_merge_single_lights = false;
++_FORCE_INLINE_ static SceneShaderForwardMobile::ShaderCount qc_count_for(uint32_t p_count) {
++	return (qc_merge_single_lights && p_count > 0) ? SceneShaderForwardMobile::SHADER_COUNT_MULTIPLE : SceneShaderForwardMobile::shader_count_for(p_count);
++}
++
+ RendererRD::ForwardID RenderForwardMobile::ForwardIDStorageMobile::allocate_forward_id(RendererRD::ForwardIDType p_type) {
+ 	int32_t index = -1;
+ 	for (uint32_t i = 0; i < forward_id_allocators[p_type].allocations.size(); i++) {
+@@ -2475,10 +2490,10 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
+ 		} else {
+ 			pipeline_specialization.use_light_projector = inst->use_projector;
+ 			pipeline_specialization.use_light_soft_shadows = inst->use_soft_shadow;
+-			pipeline_specialization.omni_lights = SceneShaderForwardMobile::shader_count_for(inst->omni_light_count);
+-			pipeline_specialization.spot_lights = SceneShaderForwardMobile::shader_count_for(inst->spot_light_count);
+-			pipeline_specialization.area_lights = SceneShaderForwardMobile::shader_count_for(inst->area_light_count);
+-			pipeline_specialization.reflection_probes = SceneShaderForwardMobile::shader_count_for(inst->reflection_probe_count);
++			pipeline_specialization.omni_lights = qc_count_for(inst->omni_light_count);
++			pipeline_specialization.spot_lights = qc_count_for(inst->spot_light_count);
++			pipeline_specialization.area_lights = qc_count_for(inst->area_light_count);
++			pipeline_specialization.reflection_probes = qc_count_for(inst->reflection_probe_count);
+ 			pipeline_specialization.decals = inst->decals_count > 0;
+ 
+ #ifdef DEBUG_ENABLED
+@@ -3557,6 +3572,27 @@ void RenderForwardMobile::_update_shader_quality_settings() {
+ RenderForwardMobile::RenderForwardMobile() {
+ 	singleton = this;
+ 
++	{
++		// QuestCity patch 0004: see qc_count_for above.
++		qc_merge_single_lights = GLOBAL_DEF("rendering/rendering_device/vulkan/qc_merge_single_light_variants", false);
++		String source = "project";
++		if (OS::get_singleton()->has_environment("QC_MERGE_LIGHTS")) {
++			qc_merge_single_lights = OS::get_singleton()->get_environment("QC_MERGE_LIGHTS").to_int() != 0;
++			source = "environment";
++		}
++		Ref<FileAccess> qc_cfg = FileAccess::open("user://qc_vma.cfg", FileAccess::READ);
++		if (qc_cfg.is_valid()) {
++			while (!qc_cfg->eof_reached()) {
++				const String line = qc_cfg->get_line().strip_edges();
++				if (line.begins_with("merge_lights=")) {
++					qc_merge_single_lights = line.get_slicec('=', 1).to_int() != 0;
++					source = "user://qc_vma.cfg";
++				}
++			}
++		}
++		print_line(vformat("[qc_lights] single light / probe pipeline variants %s (%s)", qc_merge_single_lights ? "merged into the multiple ones" : "kept (stock)", source));
++	}
++
+ 	disable_ubershaders = RD::get_singleton()->get_driver_workarounds().disable_ubershaders;
+ 	if (disable_ubershaders) {
+ 		print_verbose("Ubershaders: Disabled");

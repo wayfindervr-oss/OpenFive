@@ -1,0 +1,90 @@
+QuestCity patch 0021 (11-10, perf integration): an extension wrapper's XR render region can be refused at run time.
+
+godot_openxr_vendors' XR_META_recommended_layer_resolution wrapper (its "dynamic resolution", project setting
+xr/openxr/extensions/meta/dynamic_resolution, the plugin's default true) calls OpenXRAPI::set_render_region with the
+runtime's recommended size in its pre-render hook before every frame; under Frame Pacing 45 @ 90 the Quest's
+recommendation sits at its floor (840 x 880 an eye: converter/FORMATS.md "GPU round 2 (11-10)") and a region the
+game's GPU governor sets never reaches a frame. The plugin reads its setting when the extension library loads
+(register_types.cpp, MODULE_INITIALIZATION_LEVEL_CORE: the wrapper is registered or not), before any script, so one
+APK could only run with and without it through an override.cfg pushed beside it.
+
+Here: the project setting xr/openxr/qc_wrapper_render_region (default true = stock). While it is false a
+set_render_region call made from a wrapper's pre-render hook (on the render thread, inside OpenXRAPI::pre_render's
+loop over the wrappers) is dropped; every other caller is served as before. Followed every frame in pre_render (the settings' version), so a
+script sets it at start (the game's --meta-dynres=0) or later; on the change to false a region a wrapper left is
+cleared. The marker xr/openxr/qc_wrapper_region_patch (21) tells scripts the engine has it.
+Engine files: modules/openxr/openxr_api.cpp, modules/openxr/openxr_api.h, main/main.cpp. Applies after 0013 and 0014
+(the same files). Default: nothing changes.
+diff --git a/main/main.cpp b/main/main.cpp
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -2887,6 +2887,10 @@
+ 	// QuestCity patch 0014: a marker scripts can test (ProjectSettings.has_setting): this engine draws and submits the XR
+ 	// render region consistently (scripts/core/gpu_governor.gd steps the resolution only with it).
+ 	GLOBAL_DEF_INTERNAL("xr/openxr/qc_render_region_patch", 14);
++	// QuestCity patch 0021: false = a render region set by an extension wrapper before a frame (the vendors plugin's
++	// dynamic resolution) is not taken (modules/openxr/openxr_api.cpp). Default true: stock. The second is a marker.
++	GLOBAL_DEF("xr/openxr/qc_wrapper_render_region", true);
++	GLOBAL_DEF_INTERNAL("xr/openxr/qc_wrapper_region_patch", 21);
+ 
+ 	// OpenXR project extensions settings.
+ 	GLOBAL_DEF_BASIC(PropertyInfo(Variant::INT, "xr/openxr/extensions/debug_utils", PROPERTY_HINT_ENUM, "Disabled,Error,Warning,Info,Verbose"), "0");
+diff --git a/modules/openxr/openxr_api.cpp b/modules/openxr/openxr_api.cpp
+--- a/modules/openxr/openxr_api.cpp
++++ b/modules/openxr/openxr_api.cpp
+@@ -2606,9 +2606,25 @@
+ 	// Reset this, we haven't found a viewport for output yet
+ 	render_state.has_xr_viewport = false;
+ 
++	// QuestCity patch 0021: with xr/openxr/qc_wrapper_render_region false (default true: stock) a render region set by
++	// an extension wrapper in its pre-render hook is not taken. godot_openxr_vendors' XR_META_recommended_layer_resolution
++	// wrapper sets the runtime's recommended size there before every frame (its "dynamic resolution"); whether that
++	// wrapper exists is decided by its own project setting when the extension library loads, before any script, so
++	// one build could not run with and without it. The setting is followed every frame (a script may change it at
++	// any time); on the change to false a region a wrapper left is cleared.
++	const bool qc_allowed = GLOBAL_GET_CACHED(bool, "xr/openxr/qc_wrapper_render_region");
++	if (!qc_allowed && qc_wrapper_region_allowed && qc_region_from_wrapper) {
++		render_region = Rect2i();
++		render_state.render_region = Rect2i();
++		qc_region_from_wrapper = false;
++	}
++	qc_wrapper_region_allowed = qc_allowed;
++
++	qc_in_wrapper_pre_render = true;
+ 	for (OpenXRExtensionWrapper *wrapper : registered_extension_wrappers) {
+ 		wrapper->on_pre_render();
+ 	}
++	qc_in_wrapper_pre_render = false;
+ }
+ 
+ bool OpenXRAPI::pre_draw_viewport(RID p_render_target) {
+@@ -2972,6 +2988,15 @@
+ }
+ 
+ void OpenXRAPI::set_render_region(const Rect2i &p_render_region) {
++	// QuestCity patch 0021 (pre_render): a call from a wrapper's pre-render hook (on the render thread, inside the loop
++	// over the wrappers) is dropped while xr/openxr/qc_wrapper_render_region is false. Any other caller (a script on
++	// the main thread: scripts/core/gpu_governor.gd) is served as before.
++	RenderingServer *qc_rs = RenderingServer::get_singleton();
++	const bool qc_from_wrapper = qc_in_wrapper_pre_render && qc_rs && qc_rs->is_on_render_thread();
++	if (qc_from_wrapper && !qc_wrapper_region_allowed) {
++		return;
++	}
++	qc_region_from_wrapper = qc_from_wrapper;
+ 	render_region = p_render_region;
+ 	set_render_state_render_region(p_render_region);
+ }
+diff --git a/modules/openxr/openxr_api.h b/modules/openxr/openxr_api.h
+--- a/modules/openxr/openxr_api.h
++++ b/modules/openxr/openxr_api.h
+@@ -148,6 +148,10 @@
+ 	XrFrameState frame_state = { XR_TYPE_FRAME_STATE, nullptr, 0, 0, false };
+ 	double render_target_size_multiplier = 1.0;
+ 	Rect2i render_region;
++	// QuestCity patch 0021: extension wrappers' render regions (set in their pre-render hooks) taken or not.
++	bool qc_wrapper_region_allowed = true;
++	bool qc_in_wrapper_pre_render = false; // (render thread, around the hooks)
++	bool qc_region_from_wrapper = false;
+ 
+ 	OpenXRGraphicsExtensionWrapper *graphics_extension = nullptr;
+ 	XrSystemGraphicsProperties graphics_properties;

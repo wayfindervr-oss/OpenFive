@@ -1,0 +1,931 @@
+{
+ "_doc": "Supported GTA V Legacy builds, one row per store and build: file sizes and SHA-256 hashes only (no game data). release/game_check.py verify compares an install with these rows.",
+ "builds": [
+  {
+   "id": "legacy-1.0.3889.0-steam",
+   "store": "steam",
+   "exe_version": "1.0.3889.0",
+   "files": {
+    "GTA5.exe": {
+     "size": 47467128,
+     "sha256": "677e4e355cfbdb13273b1d992407e3c261b3a108dc4dd5c8a0c4c1da651802e5"
+    },
+    "common.rpf": {
+     "size": 27705344,
+     "sha256": "45b6b0c39a585f5f42f56dfe18dbd40223945edfd4a9fe4b397d5f517bbe6156"
+    },
+    "update/update.rpf": {
+     "size": 2014193664,
+     "sha256": "913a335314b4c3c616397782e4175d6a3cf217219750cb9b457b4a781a73ddc0"
+    },
+    "update/update2.rpf": {
+     "size": 503742464,
+     "sha256": "8e2022693d3be6bf3961bf596045ef2762b34f6aa49d5afb8083659296ca1393"
+    }
+   },
+   "rpf_set": {
+    "sha256": "0619a57450aa8beace0eb152d0054d05dafd32db606af55c5635450e856a8bc4",
+    "count": 179,
+    "head_bytes": 65536,
+    "rows": [
+     {
+      "path": "common.rpf",
+      "size": 27705344,
+      "head": "43360efd12d62f3237ea0691d04b1a9a8edada8b96f66dbe8a2ad5f1898f468f"
+     },
+     {
+      "path": "update/update.rpf",
+      "size": 2014193664,
+      "head": "661a3ca02b8076c83d5eeaddeadba6166885a05bea270afa31208e95032839fb"
+     },
+     {
+      "path": "update/update2.rpf",
+      "size": 503742464,
+      "head": "4db7e43b4e4971a89a114f04fec32dfc8ecde51920273d86f0e7b9f8847d8e8f"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2023_01/dlc.rpf",
+      "size": 809424896,
+      "head": "3758ada3854d35e5d43358324eb9285c4447ac9449299d1e09b90c56582feef6"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2023_01_g9ec/dlc.rpf",
+      "size": 1464320,
+      "head": "43c4f4e704c760bf8e6b94d9cfb5f605c48e09243f1749873e8f7b41f30f784c"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2023_02/dlc.rpf",
+      "size": 1604741120,
+      "head": "a0d9aee47ea014dcc0d0c9e1013da5adcef003a948dc804e31d8bcf69176f2aa"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2023_02_g9ec/dlc.rpf",
+      "size": 417792,
+      "head": "c68d7cd88be39e04b9d70e7950483bfc951cec6e72f0f18250c4344f743ae8a2"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2024_01/dlc.rpf",
+      "size": 1178773504,
+      "head": "df7a0185e27ee01953aae9165b48e4ecd2a6a760eb9a7a031afa5302ea38248a"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2024_01_g9ec/dlc.rpf",
+      "size": 23519232,
+      "head": "52c583ccd4f6d19be44d90a07cbd550deeceadafa75b7952121eac022b3e27b4"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2024_02/dlc.rpf",
+      "size": 1183961088,
+      "head": "2b35879ab6025eaeadf8336a6f1c6dcbea200e2771e19259f8dfc3816fbc411f"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2024_02_g9ec/dlc.rpf",
+      "size": 55296,
+      "head": "7e9d947652a46d63d16553a9644eae34b5a9c282b91bf7f163dded4262e93a69"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2025_01/dlc.rpf",
+      "size": 1793306624,
+      "head": "0ef161896fedf925fc8218b09861562c01da7f7cee637147d2089c089e66dd1a"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2025_01_G9EC/dlc.rpf",
+      "size": 57344,
+      "head": "f27c8c49d4a602479252d19e827121ce76618d7210b3a03d14865c8d543c7c40"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2025_02/dlc.rpf",
+      "size": 1905895424,
+      "head": "3397048b21ad1081078faf0e60c67369472671477ee5a07d8a5ed411eab75a0b"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2025_02_g9ec/dlc.rpf",
+      "size": 65536,
+      "head": "c19b4a68abd8623c1ac40e87aeac52880e918c2e34c71e0a46a2ca66170d99dc"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2026_01/dlc.rpf",
+      "size": 938670080,
+      "head": "f184deee17093d1bf4573ea4e36af8d6fb69f2e699063a65ccac64f368b00ab4"
+     },
+     {
+      "path": "update/x64/dlcpacks/mp2026_01_G9EC/dlc.rpf",
+      "size": 28911616,
+      "head": "b1815106da100f8567a445a92f98ed1b26dd17adeebafb39575cd952651901cd"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpairraces/dlc.rpf",
+      "size": 82458624,
+      "head": "02d2f65ed9f81b6d766d9bfa1e371d6aa0cc929179038bb86fe4f95b84fd792e"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpapartment/dlc.rpf",
+      "size": 636985344,
+      "head": "16b8b94dc814f520e7ecadbd20e666ff821e2dfb56db0dc96e4a9ad458ff33f9"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpassault/dlc.rpf",
+      "size": 314443776,
+      "head": "1e7dee1270d346ee140f8e0f4048196d4770de984f10cb2e10fabc388acca561"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpbattle/dlc.rpf",
+      "size": 3981039616,
+      "head": "dcd1ed4dcc951def3830e0d717421435a0d6e0da67d9f5f7596c91831478d88e"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpbattle/dlc1.rpf",
+      "size": 992296960,
+      "head": "99801ae2ecc903c27fbb7e304ee9b93b6c4c4b14a7fc9a2245d30096cb1f2100"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpbiker/dlc.rpf",
+      "size": 1794048000,
+      "head": "f74310120746b5b0bc5d481f5b3307975c9c9491a6e6e054c7544e200c3a8c7f"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpchristmas2/dlc.rpf",
+      "size": 63940608,
+      "head": "fe87ff4e499d88c47748969429c07e215e83e926d2bb14c34cf1098fa0f49c3e"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpchristmas2017/dlc.rpf",
+      "size": 2406123520,
+      "head": "f6de5e673fb99612845da898b9509dba45dc48f8bf5165d5c5cc59ee4fc08d0d"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpchristmas2018/dlc.rpf",
+      "size": 3247781888,
+      "head": "a80c0844605ebe1ee278ec2fd81f91c71187d0bd5c62f5d93f7a8e4138889291"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpchristmas3/dlc.rpf",
+      "size": 1822871552,
+      "head": "3760f2d64589beaffd03f88c25f775f037f10f8aac26e87ce45a3fbbbb8d80a4"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpchristmas3_g9ec/dlc.rpf",
+      "size": 120832,
+      "head": "523b27dce3f1e2ff86bdd5045a9503feed9af35a7722090668ad090f32a5bf44"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpexecutive/dlc.rpf",
+      "size": 801568768,
+      "head": "abc9a72481c8a98bbd31d5b267095947dfe0021ef9c8db3d9195b8e6308d29c0"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpg9ec/dlc.rpf",
+      "size": 1847296,
+      "head": "cdd6b643ce53262e4859c1247dedbe46acb10920239edc51ae6e4aa080c35565"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpgunrunning/dlc.rpf",
+      "size": 1879756800,
+      "head": "c0d109d254be6cf99d6cf5a50aef63ab05a3e7c24b00ab307bf4d21e08713b14"
+     },
+     {
+      "path": "update/x64/dlcpacks/mphalloween/dlc.rpf",
+      "size": 104658944,
+      "head": "fe70bb609bb723a6a9b9daa6fe196258be5a110ac9c7cb0e25f4ec67f451d723"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpheist/dlc.rpf",
+      "size": 3052763136,
+      "head": "9d88f4ee5318b6bddb4954f13f24f24ffabcbc0c427648df63bb2cfad7ecabbe"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpheist3/dlc.rpf",
+      "size": 2377840640,
+      "head": "f4142ab1417af7bb35eff0afada2e8ba1437edfd85efc638f7196e9bfee53d5e"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpheist4/dlc.rpf",
+      "size": 3452489728,
+      "head": "c2a1e96f3977a69a4f83c0ba2df38e08a06726913718e972c5291e5e04747ba3"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpheist4/dlc1.rpf",
+      "size": 3469754368,
+      "head": "dfb7af37eb545c3f797268f89304b692d9a1fe465753293b3fbc12ee64f01cca"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpheist4/dlc2.rpf",
+      "size": 1352189952,
+      "head": "2cda2ce5444c687f1650c2a15628a395337b670660df9610c2de760ac6165a37"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpimportexport/dlc.rpf",
+      "size": 915310592,
+      "head": "c265059074d979699d1b09b7f2ae35937e4d2584acf92983cf6032a8633936bc"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpjanuary2016/dlc.rpf",
+      "size": 149415936,
+      "head": "e72645718a1991982af81e345e844476f39a7229337a42acbb75086188e64823"
+     },
+     {
+      "path": "update/x64/dlcpacks/mplowrider/dlc.rpf",
+      "size": 1088813056,
+      "head": "43f7051ed933a14832c86a0794cb4e7161281afe3645f8c6b36da7a2c8c9b5d2"
+     },
+     {
+      "path": "update/x64/dlcpacks/mplowrider2/dlc.rpf",
+      "size": 334028800,
+      "head": "6ccbcd9e61a43d8963726d03bf542e58ffee1df8d6f1c4ee611891916aebaca5"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpluxe/dlc.rpf",
+      "size": 226260992,
+      "head": "03734b9029c062bfb1b9855c5cc6e7064782613ead49d8bdcedd8ab080c4ceb5"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpluxe2/dlc.rpf",
+      "size": 105105408,
+      "head": "dc0874d59c58928e8b531bdadff5047f9bfc9b30605a870301048c120bebbb75"
+     },
+     {
+      "path": "update/x64/dlcpacks/mppatchesng/dlc.rpf",
+      "size": 437524480,
+      "head": "13a508f7a1e04fc04f93270b3d3c2b3c6e8d5fe2f648ceccbdaf3f052e43a9db"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpreplay/dlc.rpf",
+      "size": 429932544,
+      "head": "2398318d11387356ebb93158479943af880fa6bc56334b6968321d1ee5ed30e8"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpsecurity/dlc.rpf",
+      "size": 1978963968,
+      "head": "29e0a438b1f4a9cb8fc26c8f61c0702917ef865f7bf4b2d2a0efdde89df85c2f"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpsecurity/dlc1.rpf",
+      "size": 1308874752,
+      "head": "208b2bb9187a0c868aea3376ece775f17a170acc84f4adfdcd15cdc64146930b"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpsmuggler/dlc.rpf",
+      "size": 973670400,
+      "head": "283e0674408e09767b404c3ff77237067a1da0edabab4176bdd3932303a9df5d"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpspecialraces/dlc.rpf",
+      "size": 78448640,
+      "head": "22c0523d6736780f17c996aefe51e8100e5b74dd505615633db5bca9a5fa0840"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpstunt/dlc.rpf",
+      "size": 348047360,
+      "head": "4ee422047019d105e4e11489d95df4f17ebbd52a5f4ca88ab0f55ad7af6819eb"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpsum/dlc.rpf",
+      "size": 980621312,
+      "head": "7f71a644be81ce5daa9f9e4e36c365a438cde8e2f1e038c27eec1fb473dc351e"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpsum2/dlc.rpf",
+      "size": 1245167616,
+      "head": "f4f456b0d8f807e74490be8c971c8519ba0f27f4786a3cabb4161788f63b9cc9"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpSum2_G9EC/dlc.rpf",
+      "size": 249856,
+      "head": "a5dbb2702a50330435b5511933da7c7f8b7d54f6a62d52b8ff1cebd49d2e1cb2"
+     },
+     {
+      "path": "update/x64/dlcpacks/mptuner/dlc.rpf",
+      "size": 3482869760,
+      "head": "e7fb978abcc94e94e97aa53fac752d3ded03978db715cefb7992dbe813a20106"
+     },
+     {
+      "path": "update/x64/dlcpacks/mptuner/dlc1.rpf",
+      "size": 47536128,
+      "head": "55b79f9fde22bef01fd56c6a0693d750048e8e565ad26c1eaae64c3acd014e3c"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpvalentines2/dlc.rpf",
+      "size": 25073664,
+      "head": "44d7a32d09445123b21085c175564288db880686c72f4325093a9002d8f3e8fd"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpvinewood/dlc.rpf",
+      "size": 1694519296,
+      "head": "6a18c0d84463731ff9977b11159df083056c0761b1a13609df995800920cb6f8"
+     },
+     {
+      "path": "update/x64/dlcpacks/mpxmas_604490/dlc.rpf",
+      "size": 46061568,
+      "head": "d20fa61e9812b66a682e906740f28a6e2ea1839f5a83b52f480419337778054c"
+     },
+     {
+      "path": "update/x64/dlcpacks/patch2023_01/dlc.rpf",
+      "size": 141535232,
+      "head": "64ad1c64d78ecdbaba0434c121f05afe781b185ef273c3ce09c52c731a47823c"
+     },
+     {
+      "path": "update/x64/dlcpacks/patch2023_01_g9ec/dlc.rpf",
+      "size": 14336,
+      "head": "e0638a6098f36605ad8048dd9a21269817bf8c40d0584b32f7a597cacf289c37"
+     },
+     {
+      "path": "update/x64/dlcpacks/patch2023_02/dlc.rpf",
+      "size": 12335104,
+      "head": "d8fdc1fabe3068ff3e2ad03b9addcc374d4d40336390684ccd1560e69d16c65f"
+     },
+     {
+      "path": "update/x64/dlcpacks/patch2024_01/dlc.rpf",
+      "size": 353296384,
+      "head": "dbbde236e9f50f436c676207dc6cea2494f020df1c036f07422c9fc894d0f533"
+     },
+     {
+      "path": "update/x64/dlcpacks/patch2024_01_g9ec/dlc.rpf",
+      "size": 40960,
+      "head": "379a56bb52b9a880b84e2ea3964cd769f0a5f6bd0cf8dfdaa5d643f65aab170e"
+     },
+     {
+      "path": "update/x64/dlcpacks/patch2024_02/dlc.rpf",
+      "size": 239130624,
+      "head": "3d4aa5270463c28bca6f36e8cf43d3a37af6be9ec2adc72611d6b7132b629d7e"
+     },
+     {
+      "path": "update/x64/dlcpacks/patch2025_01/dlc.rpf",
+      "size": 578166784,
+      "head": "d0531387561e74bf00766848aea92ba58f5d80ea3ab99e2e85a39ec697f6561d"
+     },
+     {
+      "path": "update/x64/dlcpacks/patch2025_02/dlc.rpf",
+      "size": 329492480,
+      "head": "df84ee328d87aad883e8839fdb1476c9e73306635a425bc893387b1beffea004"
+     },
+     {
+      "path": "update/x64/dlcpacks/patch2025_02_g9ec/dlc.rpf",
+      "size": 124928,
+      "head": "2077355b372fd0fc5a1f7069f5ef83f7a1d223324fcf172fd781827926ec923f"
+     },
+     {
+      "path": "update/x64/dlcpacks/patch2026_01/dlc.rpf",
+      "size": 241758208,
+      "head": "dd5b54ad2edd0ff552f34646b0384120edb42fe92003b623b213124dad4fa03d"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday10ng/dlc.rpf",
+      "size": 94134272,
+      "head": "7331b0df757330d9cad84fbc20c93919d8698be7118350d762f01cf117d9f85d"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday11ng/dlc.rpf",
+      "size": 9955328,
+      "head": "b0bc4a60a3c3d1d804815a1c23505119b9c05af03452d7ae512e794023266f8c"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday12ng/dlc.rpf",
+      "size": 155363328,
+      "head": "f5f9afd1c6db129b9fce9161a3bcaab022bf65a0ca16d768e30db1f2c8b2c1e8"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday13ng/dlc.rpf",
+      "size": 144752640,
+      "head": "5dc5f6ece2d135f6b8e897e712a730f3998fd55e0703dbbc5a144b588d6886c2"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday14ng/dlc.rpf",
+      "size": 92930048,
+      "head": "da4540e77bfd019994b178f0d18498d80974e09847cab1732c264272117cc780"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday15ng/dlc.rpf",
+      "size": 47478784,
+      "head": "7263c3ed42ec425fe49a6ed1132ae8a2175f3f24ac6befc7a221ea7a9a9874ff"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday16ng/dlc.rpf",
+      "size": 12083200,
+      "head": "fd583ed495d0fc98209b67d2eafe5c57a2c0267a1e6a43b4e16c03c3825f3904"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday17ng/dlc.rpf",
+      "size": 59975680,
+      "head": "d3dfdf29f322ee27c3a943dec7555dbd616918cf70b0d371efa6eba8980d39ce"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday18ng/dlc.rpf",
+      "size": 4405248,
+      "head": "bd5b0ea711a039767539a3987a97ed321fc6aed6b05998b724b7e2b736701c48"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday19ng/dlc.rpf",
+      "size": 765630464,
+      "head": "eacb02a8869cb5425f9f05fac9e5401048e2b3874940c2b86059938c0ffad9b5"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday1ng/dlc.rpf",
+      "size": 467415040,
+      "head": "bd44890484d13133effaeea6a9891f6af2cf4524b0fe9981e555d44687bde2fa"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday20ng/dlc.rpf",
+      "size": 457129984,
+      "head": "c293e123e2a8667ae2ba8e01b580ff2606ba959b96011bddc6d0ee00f3e7ab31"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday21ng/dlc.rpf",
+      "size": 1116868608,
+      "head": "4808984e1236053bda27a89e2213efbcbcef88f5869c5f4407b88c6b9e113f1b"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday22ng/dlc.rpf",
+      "size": 694106112,
+      "head": "0671d5f6793ca1c29fc8c891530ce8c08934b0f8aeb930180cb4af9f80b08297"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday23ng/dlc.rpf",
+      "size": 90695680,
+      "head": "4ebe5a4686f1795841f049aeb4db960836bd881df4ab7b7b0f18d164a14c4b6c"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday24ng/dlc.rpf",
+      "size": 384018432,
+      "head": "cf6fb124530e133760c67694ccf1f064d44c6eeed093cc01e185a48ec3d37f3a"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday25ng/dlc.rpf",
+      "size": 94957568,
+      "head": "9b2e36d3177ba380a230e4ee6ba68d6fd5b1d829e1b3c12b352e7ae1e2be7ec4"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday26ng/dlc.rpf",
+      "size": 529360896,
+      "head": "1bb76ea0162d5e4565a051743edd545534fd07b0324e83b643ad301b91d29e9a"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday27g9ecng/dlc.rpf",
+      "size": 262144,
+      "head": "3f5b328ccaf216b65baa7de8a5865336e944a6cfa7a78f70227cb784d0f7f6c2"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday27ng/dlc.rpf",
+      "size": 330080256,
+      "head": "60b62ea680e857064dbac9a2f609dca0402003a277618e03c4c1ed6f1347ed5c"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday28g9ecng/dlc.rpf",
+      "size": 6144,
+      "head": "b6c48726d922beb198eb571300e1cee7871d09d6a38e5c29669f4c653319e9e8"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday28ng/dlc.rpf",
+      "size": 176656384,
+      "head": "0b2bdbe422c300500b83819b2437ff2e28b0f3ef4ac75f5afe39fc505722013a"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday2bng/dlc.rpf",
+      "size": 39548928,
+      "head": "a3fb86bd28949ba59c16b4c987423a6e1f2b028ad182430b45f42b0b50f82685"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday2ng/dlc.rpf",
+      "size": 804900864,
+      "head": "67f46069f2ec010275b1e2e044dd83ff88fecfec079f121113e1fdc459b64728"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday3ng/dlc.rpf",
+      "size": 2253039616,
+      "head": "8f8bfd0bfb654b96ccb685410ad3d8690c32bb0b636037bc9726d82e2d4af67c"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday4ng/dlc.rpf",
+      "size": 312438784,
+      "head": "ffc4d945a39b8936581a78aa645496aa8eb654dcccc9abd62dd7595300474a17"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday5ng/dlc.rpf",
+      "size": 7827456,
+      "head": "b9fcca4111a9827efc15537e3f1e391c778281263cd1a295f8f7075a50236cc7"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday6ng/dlc.rpf",
+      "size": 31907840,
+      "head": "02d53488a59045468e7b39c0209b423902713b58b6734924e3663f97647f40e9"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday7ng/dlc.rpf",
+      "size": 43843584,
+      "head": "78fd8b8e1c90e9f9ba90146b382d0098b088190bab85ad2ac35fc045e1714c61"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday8ng/dlc.rpf",
+      "size": 365328384,
+      "head": "60aa0ec10f31c6d5c2ed7663878dfd00c76984c1142846462153376d7ef34b60"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchday9ng/dlc.rpf",
+      "size": 160524288,
+      "head": "f12581f6d5a001595af6ef307c7dac29078e28df7f738b9a6478b1081a64d9fc"
+     },
+     {
+      "path": "update/x64/dlcpacks/patchdayg9ecng/dlc.rpf",
+      "size": 16406528,
+      "head": "d46ac7b8950b07b67339f52fa34a0d7aec137140ae50276d5a4aab501254761f"
+     },
+     {
+      "path": "x64/audio/audio_rel.rpf",
+      "size": 3002368,
+      "head": "26746add11267c001192718b7900564aed82dc10d336779549256c496c8c8529"
+     },
+     {
+      "path": "x64/audio/occlusion.rpf",
+      "size": 692224,
+      "head": "eec14c2e310c86790bdfb161a8fbddfca5ad3751f2b2c1e6a6d49a66854a0822"
+     },
+     {
+      "path": "x64/audio/sfx/ANIMALS.rpf",
+      "size": 661504,
+      "head": "d37d72742d6096b813c1b2712b99eee063b3e739ba633bd508a94e4b25e9a7ce"
+     },
+     {
+      "path": "x64/audio/sfx/ANIMALS_FAR.rpf",
+      "size": 22233088,
+      "head": "c3c189bf403e4e5ddcb60f86d241fc85ff354a515d8b2ba859ac24d205ae55bf"
+     },
+     {
+      "path": "x64/audio/sfx/ANIMALS_NEAR.rpf",
+      "size": 64845824,
+      "head": "be006740a0dead42a08fa06039d741d11c4eeb80abfb655c92e6a96c87b36455"
+     },
+     {
+      "path": "x64/audio/sfx/CUTSCENE_MASTERED_ONLY.rpf",
+      "size": 1856481280,
+      "head": "60851fe727cebf3a130d9ec200902ccd443518879e7af539daec9119f800d4cc"
+     },
+     {
+      "path": "x64/audio/sfx/DLC_GTAO.rpf",
+      "size": 1423360,
+      "head": "0b9bf8b42698bad5b47c51309b8ecf559b5e9a66636d1eda8dbe4fbe7e81b29a"
+     },
+     {
+      "path": "x64/audio/sfx/INTERACTIVE_MUSIC.rpf",
+      "size": 2994292736,
+      "head": "d5eda72dc4f8ccdc8572010f866348fc9b4fa8cd75b4134a297b88df08c6ea4f"
+     },
+     {
+      "path": "x64/audio/sfx/ONESHOT_AMBIENCE.rpf",
+      "size": 69648384,
+      "head": "e4868779e1afdab64bc8c3e48823d96d44da85c3f752aa019e5882a36a42c238"
+     },
+     {
+      "path": "x64/audio/sfx/PAIN.rpf",
+      "size": 42629120,
+      "head": "6c23e40b57f694ac9620a3e0b781a993169dcea5c5eac9d6d502bb9b315ef2ef"
+     },
+     {
+      "path": "x64/audio/sfx/POLICE_SCANNER.rpf",
+      "size": 68509696,
+      "head": "77b80d52dcb3db53d4e4d12c78421145a52d76d39eb7c2f50de56b16d4949016"
+     },
+     {
+      "path": "x64/audio/sfx/PROLOGUE.rpf",
+      "size": 46827520,
+      "head": "e5e81d745898e6fc242c2c8c10216e4243cb382922013cb0432e465462b6edd4"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_01_CLASS_ROCK.rpf",
+      "size": 475279360,
+      "head": "fbb11accd0e56774006a894667c082f615aaa27a761e3e6a5c371eabdde576d9"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_02_POP.rpf",
+      "size": 502478848,
+      "head": "1be27a6829b88f67a9aadf4c36ac3907dbe9c9ca1902a27a2add03c0f92fc9ee"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_03_HIPHOP_NEW.rpf",
+      "size": 356595712,
+      "head": "b6251b23ed35cc5d534b60f65158d870f615b9d2546fb27a1a1f4eefc43c4100"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_04_PUNK.rpf",
+      "size": 148889600,
+      "head": "e2ed1e5df1e2e0a2aa1c51054ac31365ba88ea9fecbfb59dd9863cf06ee41997"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_05_TALK_01.rpf",
+      "size": 140869632,
+      "head": "9956f0ca49a9c5c9143afa1d04e0090034047df4d91b88b406055b513ee2ec14"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_06_COUNTRY.rpf",
+      "size": 174714880,
+      "head": "d4d1f0376a5ef9ad0afa0720698ff9c948c86c9c5fbdf6bb94734e449a67b5e7"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_07_DANCE_01.rpf",
+      "size": 124784640,
+      "head": "bf29815439c442aaaef642b586a6ed044ecf69ca67f8df3b5460eb1222227fd5"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_08_MEXICAN.rpf",
+      "size": 119494656,
+      "head": "66a9f4b6729f72ba940b58eb72680033ad80c3f2ff35ae58c2822084525fb6a8"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_09_HIPHOP_OLD.rpf",
+      "size": 367286272,
+      "head": "22ff5056d96a9a08ad3f7684d2e25416771c8281420ae395d4f07e858d2c1b1b"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_11_TALK_02.rpf",
+      "size": 126748672,
+      "head": "281661c50127de3f9e39ac10ee050149ecfeea2eb330a5980997aaad5cb805f4"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_12_REGGAE.rpf",
+      "size": 246528000,
+      "head": "410f35dab194647fab57690330adf7971bcace671937aa43d202a6f3d5965a50"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_13_JAZZ.rpf",
+      "size": 322127872,
+      "head": "4208a0b0a63e1451314d7832f6608e31990afa2d60cf51da420f8fd2dff79835"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_14_DANCE_02.rpf",
+      "size": 208363520,
+      "head": "80554970d6db91f35a94d37d152de9d1bae4c078ac6dceb49452a674274ebda8"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_15_MOTOWN.rpf",
+      "size": 227459072,
+      "head": "446ff91788fd7c7d9f4d3bdee7ebc11402686fe5a7e1b14db27a7e274db7b661"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_16_SILVERLAKE.rpf",
+      "size": 464926720,
+      "head": "2156b57ef142b402c8313a41c603bdb1d8b84b226adeb51e337dd956d6071263"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_17_FUNK.rpf",
+      "size": 289466368,
+      "head": "99f06ab8ad6e64f15eaf2e3cc4f2a8eaadcc8cf1dd491c7c4d7f3a57d893e769"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_18_90S_ROCK.rpf",
+      "size": 209242112,
+      "head": "0d6695efab09386854bcb896e99b0c0bf8573bff53ef4e714b70cbf8eece7b96"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_ADVERTS.rpf",
+      "size": 138137600,
+      "head": "61970d159b673921f0b419c3656d59e3a1756636506549529ab1736d901d6640"
+     },
+     {
+      "path": "x64/audio/sfx/RADIO_NEWS.rpf",
+      "size": 226027520,
+      "head": "7eff9d00fce17322c74c13d14ca2cf02133bd45a734b1ce95770d9f1ef023821"
+     },
+     {
+      "path": "x64/audio/sfx/RESIDENT.rpf",
+      "size": 112785408,
+      "head": "2723d55922a8477028d65634a094b4714794260f963a9491ddf70d141e69a3c2"
+     },
+     {
+      "path": "x64/audio/sfx/S_FULL_AMB_F.rpf",
+      "size": 416227328,
+      "head": "7771baaaf5fe11936632d9d793cfacd83ea6f6a0aa2318c0104bb144e91ab3ef"
+     },
+     {
+      "path": "x64/audio/sfx/S_FULL_AMB_M.rpf",
+      "size": 640370688,
+      "head": "53abf32a4abe1b5ba46770b7a79f762339a6a2197e4f9a808d45a6945a2332d0"
+     },
+     {
+      "path": "x64/audio/sfx/S_FULL_GAN.rpf",
+      "size": 269701120,
+      "head": "798d41d6664e34404b92dcd58232b3ba8e4e6a00e97183a0eae52e0a4cc453c8"
+     },
+     {
+      "path": "x64/audio/sfx/S_FULL_SER.rpf",
+      "size": 506068992,
+      "head": "156f4d2a2a4bb4107c5be2120deaefb78cdf167caca5615cd32b255f2b2d1f38"
+     },
+     {
+      "path": "x64/audio/sfx/S_MINI_AMB.rpf",
+      "size": 591904768,
+      "head": "21e819c04bb1e26de1f69d49c38e17bcaa6357ba954dd3aea583583143cd9e7d"
+     },
+     {
+      "path": "x64/audio/sfx/S_MINI_GAN.rpf",
+      "size": 727840768,
+      "head": "a480d571fcde13b94543e80bf16e9c5be8e670b6554007dc2f6edb3dfb6c7b97"
+     },
+     {
+      "path": "x64/audio/sfx/S_MINI_SER.rpf",
+      "size": 447803392,
+      "head": "4c356cc8e2f285e624f0a01043f6c65a176a8388f127d30219a0916ce6c4f726"
+     },
+     {
+      "path": "x64/audio/sfx/S_MISC.rpf",
+      "size": 697391104,
+      "head": "7cfa7679a14eaf461aa5ff5d875186a65eb9af9754294f3df756e7197d280f40"
+     },
+     {
+      "path": "x64/audio/sfx/SCRIPT.rpf",
+      "size": 237871104,
+      "head": "9d9d7b7e25867c8c81ef6d56f71e45aad0fb207eedd3108ae4703f46a3fea329"
+     },
+     {
+      "path": "x64/audio/sfx/SS_AC.rpf",
+      "size": 443506688,
+      "head": "a4489e2eb1adcbf17c5dd30f00e857d8336333a575b04d73416bd0defd76bfd0"
+     },
+     {
+      "path": "x64/audio/sfx/SS_DE.rpf",
+      "size": 154318848,
+      "head": "5adc35e2f77e1aca359d520047ed101f11e6a4201951ab63aba460ca0781f729"
+     },
+     {
+      "path": "x64/audio/sfx/SS_FF.rpf",
+      "size": 767225856,
+      "head": "ac5684f9543f0b01ab30532890b63f05c8c684ba9f5a37a6e3f73735806d40a9"
+     },
+     {
+      "path": "x64/audio/sfx/SS_GM.rpf",
+      "size": 396892160,
+      "head": "839ee3162b4dc897c1114dcf5a1309416a17ce2d07ee20031c75b59d65ff76e3"
+     },
+     {
+      "path": "x64/audio/sfx/SS_NP.rpf",
+      "size": 219041792,
+      "head": "91aa039d9bff65e269cd43b1a1fc46da8725b69c7d7e5ddfbcc7ab5412834e2b"
+     },
+     {
+      "path": "x64/audio/sfx/SS_QR.rpf",
+      "size": 190695424,
+      "head": "7b6843736acb789c5d4ed4cf96bed1fed2c220c071d7cefcb7091d9182064691"
+     },
+     {
+      "path": "x64/audio/sfx/SS_ST.rpf",
+      "size": 269207552,
+      "head": "f41bd340b02885f7c929d6d465d5d2a7518ff0855dbd17a653b551580e06ec9a"
+     },
+     {
+      "path": "x64/audio/sfx/SS_UZ.rpf",
+      "size": 8665088,
+      "head": "2ebbf6f89c1339ab3162945e12a6b5da000de26bee51bb42c74289486f904548"
+     },
+     {
+      "path": "x64/audio/sfx/STREAMED_AMBIENCE.rpf",
+      "size": 29767680,
+      "head": "39079101ec15633b654f44f5fd79a96721906a8f7a7fe8672d62a74af6e17b05"
+     },
+     {
+      "path": "x64/audio/sfx/STREAMED_VEHICLES.rpf",
+      "size": 43388928,
+      "head": "f66301b47b80c61d65ec1c4f2fdf133a90176bbce0a73ab1509c8f5a8f62d631"
+     },
+     {
+      "path": "x64/audio/sfx/STREAMED_VEHICLES_GRANULAR.rpf",
+      "size": 207796224,
+      "head": "cc1d3d8cb07fdbc938b68d65d315939bfa1433a927cec91cc490c4298887bffa"
+     },
+     {
+      "path": "x64/audio/sfx/STREAMED_VEHICLES_GRANULAR_NPC.rpf",
+      "size": 42283008,
+      "head": "c5213d3c6515434423feae757a075dd3924d457afd3f89c86022bb43b0fe4acb"
+     },
+     {
+      "path": "x64/audio/sfx/STREAMED_VEHICLES_LOW_LATENCY.rpf",
+      "size": 569344,
+      "head": "673a77d04b21b73b2207410e2c03e798b51292229a6cda858bae8826ca9f5ecd"
+     },
+     {
+      "path": "x64/audio/sfx/STREAMS.rpf",
+      "size": 422133760,
+      "head": "cdbe2b547946c3e21d28514d50caef14e1d209ef917f1a9d0faacb51a9a033b3"
+     },
+     {
+      "path": "x64/audio/sfx/WEAPONS_PLAYER.rpf",
+      "size": 3883008,
+      "head": "2777991d929ff72f4d7a4c2aa5a70b93aee79e0180d7ce2cb3aa08cad884ff79"
+     },
+     {
+      "path": "x64a.rpf",
+      "size": 48707584,
+      "head": "092c4b9cb228d88f04a51dcd54d5fddb96e2dcfd5e70a10502a53865d6c6a760"
+     },
+     {
+      "path": "x64b.rpf",
+      "size": 149448704,
+      "head": "5f4b5843a29f0f64ef1716917c603c909c931e63af9982df651a2c7c349aa116"
+     },
+     {
+      "path": "x64c.rpf",
+      "size": 2196207616,
+      "head": "fdf60b47fb7a7b032e53dbcce4fea1b716fcef832a9b299529fafaafccfff93a"
+     },
+     {
+      "path": "x64d.rpf",
+      "size": 1804668928,
+      "head": "f13c754ede2812595e362db1f2fe2e7e06a924deb7c28161f99f447190801f2d"
+     },
+     {
+      "path": "x64e.rpf",
+      "size": 2115954688,
+      "head": "737e644da67a066467836cac5c6f6fb77afebd924f31e91fb9ac47906507749f"
+     },
+     {
+      "path": "x64f.rpf",
+      "size": 1028757504,
+      "head": "3e1cef6b278e940b0b0f7ed04c1ca22d0e976f8da30b95c4f861cbd12f71adef"
+     },
+     {
+      "path": "x64g.rpf",
+      "size": 2552596480,
+      "head": "7f3ba14be76a159e8b6a0015c5c2c010ac05264eccbad59850ad70c988ba7772"
+     },
+     {
+      "path": "x64h.rpf",
+      "size": 1699563520,
+      "head": "691c89c20d9494d32b6a7d2e615dd9223ee7242b0ba825cae4f34e8ae7a4d47c"
+     },
+     {
+      "path": "x64i.rpf",
+      "size": 1787043840,
+      "head": "759db9ccdeb50658b09e474511d826e9b20f7b48529f16d3f8354947ed1dc07d"
+     },
+     {
+      "path": "x64j.rpf",
+      "size": 2109519872,
+      "head": "cec77888d8c3dd4d8fcdfa575c192387e5b2f9d2e706aa61d676665d0f8c5598"
+     },
+     {
+      "path": "x64k.rpf",
+      "size": 2365648896,
+      "head": "9f2d72569e487b54ec1b399ea743d3ac9024dde66015d878e2cd806b31c37099"
+     },
+     {
+      "path": "x64l.rpf",
+      "size": 2577571840,
+      "head": "df8bc9cdbd3494e770365843bd10380567d8d63d883227cacba69b51a2bdcbcc"
+     },
+     {
+      "path": "x64m.rpf",
+      "size": 1807249408,
+      "head": "cca00e81437f4e84721c5be27538b48eaf3176a2fb09954805662e447dca98f4"
+     },
+     {
+      "path": "x64n.rpf",
+      "size": 1638481920,
+      "head": "8a3d8f4b288f25c8fdf36c641f9c514b925b647515533aa21895e694485eb0b0"
+     },
+     {
+      "path": "x64o.rpf",
+      "size": 1758345216,
+      "head": "d4107e93b6535aa7eda6c85dfff4f3b9a9cb77c21c81a56349916421465466e6"
+     },
+     {
+      "path": "x64p.rpf",
+      "size": 1428606976,
+      "head": "89544016d4bed61a1ef1810baa9ca1a35ff5f4978795c98e17926846d5b51439"
+     },
+     {
+      "path": "x64q.rpf",
+      "size": 2823614464,
+      "head": "b1cfdd4dbdd9b79131ce9ac770c4f1f87734e73ee0160d78a280bb598243a074"
+     },
+     {
+      "path": "x64r.rpf",
+      "size": 1711259648,
+      "head": "923590757292cd6ec29cfb4060d43b5769f074d72a31c9fe73539af1f7fa725f"
+     },
+     {
+      "path": "x64s.rpf",
+      "size": 1646266368,
+      "head": "2e9d8080dc16350b9d4046806b17fef7db4d68c0e1146f33347b8d1ccdb08518"
+     },
+     {
+      "path": "x64t.rpf",
+      "size": 1924630528,
+      "head": "e77a7326358a684b5ea29edaf867c1b356a3135928c8992dd0859e9cf3b12ef8"
+     },
+     {
+      "path": "x64u.rpf",
+      "size": 1354405888,
+      "head": "ea15f370436c86611845fdeb9f3199b9b0a575cf03745d95a67229088611b87e"
+     },
+     {
+      "path": "x64v.rpf",
+      "size": 1942046720,
+      "head": "9958bfee8e5bd750f2c0b38da2b9689b3fa4e60f6c4f3f54a499523ae0daa6fc"
+     },
+     {
+      "path": "x64w.rpf",
+      "size": 937340928,
+      "head": "26a98acfc9cdf713f037e4e8d83e23b23050e6c481662f72e88b62aca5da3bab"
+     }
+    ]
+   },
+   "measured": "2026-11-08, the lead's Steam install (read-only hashing; release/game_check.py measure)"
+  }
+ ]
+}

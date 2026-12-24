@@ -1,0 +1,199 @@
+QuestCity patch 0025 (11-11, stall frames): a spin lock's waiter gives its core up (Android only).
+
+The engine's SpinLock (ObjectDB's lock: every instance lookup, add and remove; the Variant pools' paged allocators:
+every Transform3D / Basis / AABB / Projection a script makes or drops, on any thread; the message queue's pages)
+spins until the holder lets go. On the Quest 3 the game has two or three cores and its threads run at two
+priorities (the main thread and a script's own threads at nice 0; the render thread and the pool's workers at nice
+-10). A thread taken off its core inside one of these locks is then waited for, on a core, by every thread that
+asks. The 11-11 headset logs (QC_STALL_ATTR=1; converter/FORMATS.md "Stall frames (11-11)"): of the freeway leg's
+main-thread frames of 100 ms and more, most are "on a core" for the whole frame in whatever section the main thread
+was in (population.peds, peds.animals, population.airsea, scripts.vm, traffic.join, the perf log) while the
+traffic's thread was "runnable without one" for the same time, its step stretched to the same length. With the
+workers at nice 5 (the priority runs) the pattern with the traffic's thread goes and the same frames come back
+with the traffic's thread idle: the holder off its core is then a worker.
+
+Here (core/os/spin_lock.cpp, Android only; other platforms compile the stock loop) the uncontended path is the
+stock compare-and-swap, inline. A waiter spins for 16000 pauses as before (some tens of microseconds), then sleeps 0.1 ms at a time (0.25 ms
+after 20 sleeps) until the lock is free: its core goes idle, and the scheduler can run the holder there. A wait of
+20 ms or more is logged: "[qc_spin] waited N ms for a spin lock in K sleeps (lock P)".
+QC_OLD_SPIN_LOCK=1 in the environment: the waiter spins as stock, and long waits are logged as
+"[qc_spin] spun N ms on a spin lock held by a thread off its core": the direct check of the cause on a device.
+
+NOT built and NOT run (11-11): checked with the NDK's clang for aarch64 (-fsyntax-only, and the fast path's code)
+and applied with `patch -p1` to the 4.7.2 source's header.
+
+diff --git a/core/os/spin_lock.cpp b/core/os/spin_lock.cpp
+new file mode 100644
+index 00000000..2ade1080
+--- /dev/null
++++ b/core/os/spin_lock.cpp
+@@ -0,0 +1,129 @@
++/**************************************************************************/
++/*  spin_lock.cpp                                                         */
++/**************************************************************************/
++/*                         This file is part of:                          */
++/*                             GODOT ENGINE                               */
++/*                        https://godotengine.org                         */
++/**************************************************************************/
++/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
++/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
++/*                                                                        */
++/* Permission is hereby granted, free of charge, to any person obtaining  */
++/* a copy of this software and associated documentation files (the        */
++/* "Software"), to deal in the Software without restriction, including    */
++/* without limitation the rights to use, copy, modify, merge, publish,    */
++/* distribute, sublicense, and/or sell copies of the Software, and to     */
++/* permit persons to whom the Software is furnished to do so, subject to  */
++/* the following conditions:                                              */
++/*                                                                        */
++/* The above copyright notice and this permission notice shall be         */
++/* included in all copies or substantial portions of the Software.        */
++/*                                                                        */
++/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
++/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
++/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
++/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
++/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
++/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
++/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
++/**************************************************************************/
++
++#include "spin_lock.h"
++
++#if defined(THREADS_ENABLED) && defined(__ANDROID__)
++
++// QuestCity patch 0025: a spin lock's waiter gives its core up.
++//
++// The stock lock spins until the holder lets go. On the Quest 3 the game has two or three cores; a thread that is
++// taken off its core inside one of these locks (ObjectDB's, the Variant pools': every instance lookup, every
++// Transform3D / Basis / AABB a script makes) is waited for by every other thread that asks, each on a core, for as
++// long as the scheduler keeps the holder off: the 100-250 ms main-thread frames of the 11-11 drive logs, "on a
++// core" in whatever section the main thread was in while the traffic's thread was "runnable without one".
++//
++// Here the waiter spins as before for QC_SPIN_PAUSES pauses (an uncontended or briefly contended lock never gets
++// further), then sleeps in short slices until the lock is free: its core goes idle and the scheduler can run the
++// holder there. A wait of QC_SPIN_LOG_US or more is logged ("[qc_spin] ...").
++// QC_OLD_SPIN_LOCK=1 in the environment: spins as stock (the long waits are still logged, as "spun").
++
++#include <android/log.h>
++#include <stdlib.h>
++#include <time.h>
++
++static const int QC_SPIN_PAUSES = 16000; // pauses before the first sleep (some tens of microseconds on the XR2)
++static const int QC_SPIN_SHORT_SLEEPS = 20; // sleeps of QC_SPIN_SLEEP_NS before the longer ones
++static const long QC_SPIN_SLEEP_NS = 100000; // 0.1 ms
++static const long QC_SPIN_LONG_SLEEP_NS = 250000; // 0.25 ms
++static const uint64_t QC_SPIN_LOG_US = 20000; // waits of 20 ms or more are logged
++static const uint64_t QC_SPIN_ENV_US = 20000000; // the switch is read again for this long after the first long wait
++
++static std::atomic<int> qc_spin_old{ -1 };
++static std::atomic<uint64_t> qc_spin_first_us{ 0 };
++
++static uint64_t _qc_spin_now_us() {
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	return (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000ull;
++}
++
++// (The game's scripts set their switches in the environment at start-up, after the engine's first threads run: the
++// answer is only kept once that has had its time.)
++static bool _qc_spin_is_old(uint64_t p_now) {
++	const int cached = qc_spin_old.load(std::memory_order_relaxed);
++	if (cached >= 0) {
++		return cached == 1;
++	}
++	const char *e = getenv("QC_OLD_SPIN_LOCK");
++	const bool old = e != nullptr && e[0] == '1' && e[1] == 0;
++	uint64_t first = qc_spin_first_us.load(std::memory_order_relaxed);
++	if (first == 0) {
++		qc_spin_first_us.compare_exchange_strong(first, p_now, std::memory_order_relaxed, std::memory_order_relaxed);
++		first = qc_spin_first_us.load(std::memory_order_relaxed);
++	}
++	if (p_now - first > QC_SPIN_ENV_US) {
++		qc_spin_old.store(old ? 1 : 0, std::memory_order_relaxed);
++	}
++	return old;
++}
++
++void qc_spin_lock_contended(std::atomic<bool> &p_locked) {
++	int pauses = 0;
++	int sleeps = 0;
++	uint64_t t0 = 0;
++	bool old = false;
++	while (true) {
++		bool expected = false;
++		if (p_locked.compare_exchange_weak(expected, true, std::memory_order_acquire, std::memory_order_relaxed)) {
++			break;
++		}
++		do {
++			_cpu_pause();
++			if (unlikely(++pauses >= QC_SPIN_PAUSES)) {
++				pauses = 0;
++				if (t0 == 0) {
++					t0 = _qc_spin_now_us();
++					old = _qc_spin_is_old(t0);
++				}
++				if (!old) {
++					struct timespec ts;
++					ts.tv_sec = 0;
++					ts.tv_nsec = sleeps < QC_SPIN_SHORT_SLEEPS ? QC_SPIN_SLEEP_NS : QC_SPIN_LONG_SLEEP_NS;
++					nanosleep(&ts, nullptr);
++					sleeps++;
++				}
++			}
++		} while (p_locked.load(std::memory_order_relaxed));
++	}
++	if (unlikely(t0 != 0)) {
++		const uint64_t waited = _qc_spin_now_us() - t0;
++		if (waited >= QC_SPIN_LOG_US) {
++			// (liblog takes none of the engine's locks; the lock asked for is held while this prints)
++			if (old) {
++				__android_log_print(ANDROID_LOG_INFO, "godot", "[qc_spin] spun %d ms on a spin lock held by a thread off its core (lock %p; QC_OLD_SPIN_LOCK=1)", (int)(waited / 1000), (void *)&p_locked);
++			} else {
++				__android_log_print(ANDROID_LOG_INFO, "godot", "[qc_spin] waited %d ms for a spin lock in %d sleeps (lock %p)", (int)(waited / 1000), sleeps, (void *)&p_locked);
++			}
++		}
++	}
++}
++
++#endif // THREADS_ENABLED && __ANDROID__
+diff --git a/core/os/spin_lock.h b/core/os/spin_lock.h
+index e8e7833f..3efc531f 100644
+--- a/core/os/spin_lock.h
++++ b/core/os/spin_lock.h
+@@ -91,6 +91,13 @@ _ALWAYS_INLINE_ static void _cpu_pause() {
+ 
+ static_assert(std::atomic_bool::is_always_lock_free);
+ 
++#if defined(__ANDROID__)
++// QuestCity patch 0025: the contended path (core/os/spin_lock.cpp). It spins as below for a bounded number of
++// pauses and then sleeps in short slices until the lock is free, so that a thread that was taken off its core
++// while holding the lock gets the waiter's core instead of being waited for on it.
++void qc_spin_lock_contended(std::atomic<bool> &p_locked);
++#endif
++
+ class SpinLock {
+ 	union {
+ #if __cplusplus >= 202002L
+@@ -103,6 +110,13 @@ class SpinLock {
+ 
+ public:
+ 	_ALWAYS_INLINE_ void lock() const {
++#if defined(__ANDROID__)
++		bool expected = false;
++		if (likely(locked.compare_exchange_weak(expected, true, std::memory_order_acquire, std::memory_order_relaxed))) {
++			return;
++		}
++		qc_spin_lock_contended(locked);
++#else
+ 		while (true) {
+ 			bool expected = false;
+ 			if (locked.compare_exchange_weak(expected, true, std::memory_order_acquire, std::memory_order_relaxed)) {
+@@ -112,6 +126,7 @@ public:
+ 				_cpu_pause();
+ 			} while (locked.load(std::memory_order_relaxed));
+ 		}
++#endif
+ 	}
+ 
+ 	_ALWAYS_INLINE_ void unlock() const {

@@ -1,0 +1,110 @@
+QuestCity patch 0020 (11-10, main-thread round 4): Skeleton3D sends a bind to the renderer only when its transform changed.
+
+Stock Skeleton3D sends every bind of every skin bound to the skeleton at every pose change
+(RenderingServer::skeleton_bone_set_transform, one render command a bind; with a separate render thread each is a
+queue push). A vehicle's skeleton changes by its wheel hubs and suspension bones (4-8 of ~85 binds of the drawn body)
+on every frame it moves; the desktop real drive after the round's script-side cuts still sends 11,800 vehicle bone
+commands a second (117 updates x ~100 binds) of 18,900 in all. Here the transform last sent for each bind is kept
+in the SkinReference and an unchanged bind is skipped. The renderer's data is the same: a skipped bind already holds
+that transform. Everything is sent again when the renderer's skeleton is allocated again or the binds are re-mapped.
+An animated ped changes nearly every bone, so it gains nothing; a vehicle sends ~10 % of its binds.
+
+Setting: rendering/limits/skeleton/qc_skip_unchanged_binds (default true; false = stock: the stock loop runs and
+nothing is kept). Read once, at the first skeleton update with a skin, so a script may set it at start (the game's
+--engine-set=).
+Engine files: scene/3d/skeleton_3d.h, scene/3d/skeleton_3d.cpp.
+Perf integration (11-10): first compiled here (engine qc18). Against the round's proposal: a diff git apply takes,
+the local_vector.h include, the setting read like 0018's (a lazy static, the stock loop apart when it is off), and
+a bind whose bone index is out of range leaves the kept set invalid instead of unsent-but-valid.
+Memory: 48 bytes a bind a skin (a ped's ~220 binds: 10 KB).
+Limit: something else writing the renderer's skeleton directly (RenderingServer.skeleton_bone_set_transform on
+SkinReference.get_skeleton() from a script) is not seen by the kept set.
+diff --git a/scene/3d/skeleton_3d.h b/scene/3d/skeleton_3d.h
+--- a/scene/3d/skeleton_3d.h
++++ b/scene/3d/skeleton_3d.h
+@@ -31,6 +31,7 @@
+ #pragma once
+ 
+ #include "core/templates/a_hash_map.h"
++#include "core/templates/local_vector.h"
+ #include "scene/3d/node_3d.h"
+ #include "scene/resources/3d/skin.h"
+ 
+@@ -49,6 +50,9 @@
+ 	uint64_t skeleton_version = 0;
+ 	Vector<uint32_t> skin_bone_indices;
+ 	uint32_t *skin_bone_indices_ptrs = nullptr;
++	// QuestCity patch 0020: the transform last sent to the renderer for each bind.
++	LocalVector<Transform3D> qc_sent;
++	bool qc_sent_valid = false;
+ 
+ protected:
+ 	static void _bind_methods();
+diff --git a/scene/3d/skeleton_3d.cpp b/scene/3d/skeleton_3d.cpp
+--- a/scene/3d/skeleton_3d.cpp
++++ b/scene/3d/skeleton_3d.cpp
+@@ -31,6 +31,7 @@
+ #include "skeleton_3d.h"
+ #include "skeleton_3d.compat.inc"
+ 
++#include "core/config/project_settings.h"
+ #include "core/object/callable_mp.h"
+ #include "core/object/class_db.h"
+ #include "scene/3d/skeleton_modifier_3d.h"
+@@ -361,6 +362,7 @@
+ 					E->bind_count = bind_count;
+ 					E->skin_bone_indices.resize(bind_count);
+ 					E->skin_bone_indices_ptrs = E->skin_bone_indices.ptrw();
++					E->qc_sent_valid = false; // QuestCity patch 0020: the renderer's data was allocated again.
+ 				}
+ 
+ 				if (E->skeleton_version != version) {
+@@ -397,12 +399,44 @@
+ 					}
+ 
+ 					E->skeleton_version = version;
++					E->qc_sent_valid = false; // QuestCity patch 0020: the binds point at other bones.
+ 				}
+ 
+-				for (uint32_t i = 0; i < bind_count; i++) {
+-					uint32_t bone_index = E->skin_bone_indices_ptrs[i];
+-					ERR_CONTINUE(bone_index >= (uint32_t)len);
+-					rs->skeleton_bone_set_transform(skeleton, i, bonesptr[bone_index].global_pose * skin->get_bind_pose(i));
++				// QuestCity patch 0020: a bind whose transform is the one last sent is not sent again. Stock sends
++				// every bind of every skin at every pose change, one render command each: a vehicle whose wheel hubs
++				// moved re-sent its ~85 body binds. rendering/limits/skeleton/qc_skip_unchanged_binds=false: stock
++				// (read at the first skeleton update, so a script may set it at start).
++				static int qc_skip = -1;
++				if (unlikely(qc_skip < 0)) {
++					qc_skip = bool(GLOBAL_DEF("rendering/limits/skeleton/qc_skip_unchanged_binds", true)) ? 1 : 0;
++				}
++				if (qc_skip == 0) {
++					for (uint32_t i = 0; i < bind_count; i++) {
++						uint32_t bone_index = E->skin_bone_indices_ptrs[i];
++						ERR_CONTINUE(bone_index >= (uint32_t)len);
++						rs->skeleton_bone_set_transform(skeleton, i, bonesptr[bone_index].global_pose * skin->get_bind_pose(i));
++					}
++				} else {
++					if (E->qc_sent.size() != bind_count) {
++						E->qc_sent.resize(bind_count);
++						E->qc_sent_valid = false;
++					}
++					const bool qc_have = E->qc_sent_valid;
++					Transform3D *qc_sent = E->qc_sent.ptr();
++					for (uint32_t i = 0; i < bind_count; i++) {
++						uint32_t bone_index = E->skin_bone_indices_ptrs[i];
++						if (unlikely(bone_index >= (uint32_t)len)) {
++							E->qc_sent_valid = false; // (nothing sent for this bind: everything again next time)
++							ERR_CONTINUE(bone_index >= (uint32_t)len);
++						}
++						const Transform3D qc_xf = bonesptr[bone_index].global_pose * skin->get_bind_pose(i);
++						if (qc_have && qc_sent[i] == qc_xf) {
++							continue;
++						}
++						qc_sent[i] = qc_xf;
++						rs->skeleton_bone_set_transform(skeleton, i, qc_xf);
++					}
++					E->qc_sent_valid = true;
+ 				}
+ 			}
+ 

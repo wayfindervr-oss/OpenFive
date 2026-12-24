@@ -1,0 +1,141 @@
+QuestCity patch 0019 (11-10, main-thread round 3): the main thread wakes the render thread per batch, not per command.
+
+With a separate render thread CommandQueueMT::_push_internal calls WorkerThreadPool::notify_yield_over for every
+queued command: the pool's mutex, a condition variable's notify (a futex call while the render thread waits) and,
+with the render thread at a higher priority on the Quest 3's two or three cores, the pusher's own preemption. A
+frame's commands come one at a time (Skeleton3D: one per bone; one per moved instance or material parameter).
+Device profile (simpleperf --trace-offcpu, real drive's freeway leg): the main thread ran 9,250 stretches a second
+of 0.08 ms; RenderingServerDefault::skeleton_bone_set_transform alone cost it 35 ms/s on the CPU (half of it in
+notify_yield_over and contended mutex unlocks) and 49 ms/s off it. Here the MAIN thread's plain commands wake the
+pump once per rendering/driver/threads/qc_wake_bytes of queue (default 8192; 0 = stock), and RenderingServerDefault
+wakes it at draw(), at finish() and after call_on_render_thread; commands that wait (sync / ret) and commands from
+any other thread wake it as before. The queue's order is unchanged; a command is run at the latest by the frame's
+sync(), where stock had it run at once. Notes: converter/FORMATS.md "Main-thread round 3 (11-10)".
+Perf integration (11-10): the setting is followed at run time (RenderingServerDefault::draw compares the settings'
+version once a frame), so one APK runs with and without it (the game's --engine-set=wake=0).
+diff --git a/core/templates/command_queue_mt.h b/core/templates/command_queue_mt.h
+--- a/core/templates/command_queue_mt.h
++++ b/core/templates/command_queue_mt.h
+@@ -118,6 +118,10 @@
+ 	WorkerThreadPool::TaskID pump_task_id = WorkerThreadPool::INVALID_TASK_ID;
+ 	uint64_t flush_read_ptr = 0;
+ 	std::atomic<bool> pending{ false };
++	// QuestCity patch 0019: the main thread's plain commands wake the pump thread once per `wake_bytes` of queue
++	// instead of once per command (0 = stock: every command).
++	uint32_t wake_bytes = 0;
++	uint64_t unwoken_bytes = 0;
+ 
+ 	template <typename T, typename... Args>
+ 	_FORCE_INLINE_ void create_command(Args &&...p_args) {
+@@ -139,7 +143,24 @@
+ 		create_command<T>(std::forward<Args>(args)...);
+ 
+ 		if (pump_task_id != WorkerThreadPool::INVALID_TASK_ID) {
+-			WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
++			// QuestCity patch 0019: stock wakes the pump thread (the separate render thread) for every command. A
++			// frame's commands come one by one (one per bone of every animated skeleton, one per moved instance),
++			// so the main thread made ~9,000 wake-ups a second in a drive on the Quest 3: a pool-mutex lock, a futex
++			// call and, on the headset's two or three cores, as often as not its own preemption by the thread it
++			// woke, for one command. The main thread always ends its frame with sync() and draw(), which wake the
++			// pump (wake()), so its plain commands only wake it every `wake_bytes` of queue. Commands that wait for
++			// the render thread (sync / ret) and every command from another thread wake it as before.
++			bool wake_pump = true;
++			if constexpr (!NeedsSync) {
++				if (wake_bytes > 0 && Thread::is_main_thread()) {
++					unwoken_bytes += sizeof(T) + sizeof(uint64_t);
++					wake_pump = unwoken_bytes >= wake_bytes;
++				}
++			}
++			if (wake_pump) {
++				unwoken_bytes = 0;
++				WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
++			}
+ 		}
+ 
+ 		if constexpr (NeedsSync) {
+@@ -270,6 +291,20 @@
+ 		_flush();
+ 	}
+ 
++	// QuestCity patch 0019: wakes the pump thread for commands queued without a wake-up.
++	void wake() {
++		MutexLock lock(mutex);
++		if (pump_task_id != WorkerThreadPool::INVALID_TASK_ID && unwoken_bytes > 0) {
++			unwoken_bytes = 0;
++			WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
++		}
++	}
++
++	void set_wake_bytes(uint32_t p_bytes) {
++		MutexLock lock(mutex);
++		wake_bytes = p_bytes;
++	}
++
+ 	void set_pump_task_id(WorkerThreadPool::TaskID p_task_id) {
+ 		MutexLock lock(mutex);
+ 		pump_task_id = p_task_id;
+diff --git a/servers/rendering/rendering_server_default.cpp b/servers/rendering/rendering_server_default.cpp
+--- a/servers/rendering/rendering_server_default.cpp
++++ b/servers/rendering/rendering_server_default.cpp
+@@ -30,6 +30,7 @@
+ 
+ #include "rendering_server_default.h"
+ 
++#include "core/config/project_settings.h"
+ #include "core/object/callable_mp.h"
+ #include "core/os/os.h"
+ #include "core/profiling/profiling.h"
+@@ -279,6 +280,10 @@
+ 		DisplayServer::get_singleton()->release_rendering_thread();
+ 		WorkerThreadPool::TaskID tid = WorkerThreadPool::get_singleton()->add_task(callable_mp(this, &RenderingServerDefault::_thread_loop), true, "Rendering Server pump task", true);
+ 		command_queue.set_pump_task_id(tid);
++		// QuestCity patch 0019 (core/templates/command_queue_mt.h): the main thread's plain commands wake the render
++		// thread once per this many bytes of queue (default 8192, ~85 bone transforms; 0 = stock, every command).
++		qc_wake_bytes_set = GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/driver/threads/qc_wake_bytes", PROPERTY_HINT_RANGE, "0,1048576,1"), 8192);
++		command_queue.set_wake_bytes((uint32_t)MAX(0, qc_wake_bytes_set));
+ 		command_queue.push(this, &RenderingServerDefault::_assign_mt_ids, tid);
+ 		command_queue.push_and_sync(this, &RenderingServerDefault::_init);
+ 		DEV_ASSERT(server_task_id == tid);
+@@ -292,6 +297,7 @@
+ 	if (create_thread) {
+ 		command_queue.push(this, &RenderingServerDefault::_finish);
+ 		command_queue.push(this, &RenderingServerDefault::_thread_exit);
++		command_queue.wake(); // QuestCity patch 0019.
+ 		if (server_task_id != WorkerThreadPool::INVALID_TASK_ID) {
+ 			WorkerThreadPool::get_singleton()->wait_for_task_completion(server_task_id);
+ 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
+@@ -446,7 +452,15 @@
+ 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
+ 	changes = 0;
+ 	if (create_thread) {
++		// QuestCity patch 0019 (perf integration 11-10): the setting is followed at run time (a version compare a
++		// frame), so one build runs with and without the batching (a script sets it: the game's --engine-set=).
++		const int32_t qc_wake = GLOBAL_GET_CACHED(int32_t, "rendering/driver/threads/qc_wake_bytes");
++		if (qc_wake != qc_wake_bytes_set) {
++			qc_wake_bytes_set = qc_wake;
++			command_queue.set_wake_bytes((uint32_t)MAX(0, qc_wake));
++		}
+ 		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);
++		command_queue.wake(); // QuestCity patch 0019: the frame's draw starts now, with everything queued before it.
+ 	} else {
+ 		_draw(p_present, frame_step);
+ 	}
+diff --git a/servers/rendering/rendering_server_default.h b/servers/rendering/rendering_server_default.h
+--- a/servers/rendering/rendering_server_default.h
++++ b/servers/rendering/rendering_server_default.h
+@@ -87,6 +87,7 @@
+ 	void _assign_mt_ids(WorkerThreadPool::TaskID p_pump_task_id);
+ 	void _thread_exit();
+ 	void _thread_loop();
++	int32_t qc_wake_bytes_set = 0; // QuestCity patch 0019: the value of rendering/driver/threads/qc_wake_bytes in use.
+ 
+ 	void _draw(bool p_swap_buffers, double frame_step);
+ 	void _run_post_draw_steps();
+@@ -1219,6 +1220,7 @@
+ 			p_callable.call();
+ 		} else {
+ 			command_queue.push(this, &RenderingServerDefault::_call_on_render_thread, p_callable);
++			command_queue.wake(); // QuestCity patch 0019: a caller may wait for what the callable does.
+ 		}
+ 	}
+ 

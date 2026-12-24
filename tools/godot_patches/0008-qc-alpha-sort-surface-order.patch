@@ -1,0 +1,30 @@
+QuestCity patch 0008 (11-04, GPU vertex round): one instance's own blend surfaces draw in surface order.
+
+Godot 4.7.2's alpha list sort (render_forward_mobile.h, SortByReverseDepthAndPriority, an unstable introsort) leaves
+ties of equal priority and depth in whatever order the partitioning gives, which depends on the whole list. A map
+unit's blend surfaces (its coplanar decal layers) share the instance's depth, so their order changed whenever any
+other instance was added, removed or re-cut (Grove's road, converter/FORMATS.md "GPU vertex round (11-04)"). Here
+such ties draw in surface order (the converter's merge order); different instances at exactly the same depth by
+their pointer. Order between different depths or priorities is unchanged.
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+@@ -382,7 +382,18 @@
+ 
+ 		struct SortByReverseDepthAndPriority {
+ 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) const {
+-				return (A->sort.priority == B->sort.priority) ? (A->owner->depth > B->owner->depth) : (A->sort.priority < B->sort.priority);
++				// QuestCity patch 0008: equal priority and depth (one instance's own surfaces) draw in surface order, so the
++				// sort no longer permutes a mesh's coplanar decal layers with the rest of the list.
++				if (A->sort.priority != B->sort.priority) {
++					return A->sort.priority < B->sort.priority;
++				}
++				if (A->owner->depth != B->owner->depth) {
++					return A->owner->depth > B->owner->depth;
++				}
++				if (A->owner != B->owner) {
++					return A->owner < B->owner;
++				}
++				return A->surface_index < B->surface_index;
+ 			}
+ 		};
+ 
