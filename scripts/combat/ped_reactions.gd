@@ -376,6 +376,9 @@ func _react(p: AmbientPed, event: String, source: Vector3, by: Node3D = null, ta
 		active.erase(p)
 		return
 	var cur: Dictionary = active.get(p, {})
+	if cur.has("shot"):
+		cur["source"] = source   # (shot_clip: the hit's clip plays out first)
+		return
 	if not cur.is_empty():
 		# already reacting: a flight goes on from the new source; cowering peds stay put unless told to flee
 		cur["source"] = source
@@ -385,6 +388,9 @@ func _react(p: AmbientPed, event: String, source: Vector3, by: Node3D = null, ta
 	_start(p, kind, source)
 
 func _start(p: AmbientPed, kind: int, source: Vector3) -> void:
+	if ShotTuning.on and RagdollPool.then(p, _start.bind(p, kind, source)):
+		active.erase(p)
+		return   # (round 3: the ragdoll has it: once it is up. RagdollPool "WHO HAS A PERSON")
 	stats["reactions"] += 1
 	var pop := _pop()
 	if p.scenario_index >= 0 and pop != null:
@@ -410,6 +416,28 @@ func _start(p: AmbientPed, kind: int, source: Vector3) -> void:
 		Task.COWER, Task.COWER_STAND:
 			_play_cower(p, "stand" if kind == Task.COWER_STAND else "crouch", "enter")
 			active[p]["phase"] = "enter"
+
+## (round 3) The ragdoll gives `p` back, which was in somebody's hands (REACT) when it was hit: a flight goes on with its run,
+## a cowering one cowers (its clips were the ragdoll's meanwhile). False: it was only playing out a hit's clip, nobody's now.
+## One in nobody's list here is its owner's again as it is (a mission character's host).
+func resume(p: AmbientPed, source: Vector3) -> bool:
+	var a: Dictionary = active.get(p, {})
+	if a.is_empty():
+		return true
+	p.state = REACT
+	match int(a["task"]):
+		Task.FLEE:
+			var t := float(a["t"])
+			_flee_begin(p)
+			a["t"] = t
+		Task.COWER, Task.COWER_STAND:
+			a["source"] = source
+			a["phase"] = "base"
+			_play_cower(p, "stand" if int(a["task"]) == Task.COWER_STAND else "crouch", "base")
+		_:
+			active.erase(p)
+			return false
+	return true
 
 func _play_cower(p: AmbientPed, kind: String, clip: String) -> void:
 	var lname := "cower_" + kind
@@ -507,6 +535,8 @@ func _process(delta: float) -> void:
 		if not is_instance_valid(p) or p.gone or p.get_meta("qc_dead", false) or (pop != null and not pop.peds.has(p)):
 			active.erase(p)
 			continue
+		if ShotTuning.on and RagdollPool.holds(p):
+			continue   # (a ragdoll has it; its node ran on without the body)
 		var a: Dictionary = active[p]
 		a["t"] += delta
 		match int(a["task"]):
@@ -523,6 +553,8 @@ func _process(delta: float) -> void:
 
 ## A melee hit: the struck ped plays the game's hit reaction clip (Melee: the strike's AR_hitby_* result) first.
 func stagger(p: AmbientPed, clip_set: String, clip: String, source: Vector3) -> void:
+	if ShotTuning.on and RagdollPool.holds(p):
+		return   # (round 3: the ragdoll has it, no clip on it)
 	var pop := _pop()
 	if p.scenario_index >= 0 and pop != null:
 		pop._scenario_used.erase(p.scenario_index)
@@ -535,6 +567,36 @@ func stagger(p: AmbientPed, clip_set: String, clip: String, source: Vector3) -> 
 	p.rotation.y = atan2(-to.x, -to.z)   # struck from the front (the reaction clips face the attacker)
 	p.state = REACT
 	active[p] = {"task": Task.STAGGER, "source": source, "t": 0.0, "aim_t": 0.0, "phase": "", "prev": -1}
+
+## (shot reactions 12-24; QC_OLD_SHOT_REACT=1: none, a shot far away left no mark) A ped hit beyond the ragdolls' range
+## and still up: the game's own reaction clip for a hit that is not a melee one (melee results AR_hitby_<side>_no_melee,
+## _moving on the move), then what it does about it. A bullet during the clip starts it again.
+const SHOT_CLIP_SET := "melee@unarmed@streamed_core"
+func shot_clip(p: AmbientPed, dir: Vector3, source: Vector3) -> bool:
+	if not ShotTuning.on or p.state in [AmbientPed.DRIVER, PedImpacts.KNOCKED, PedImpacts.DODGE] or p.is_in_group("qc_police") \
+			or AmbientAnimals.of_ped(p) or not CombatClips.ready(SHOT_CLIP_SET):
+		return false
+	var l := p.global_basis.inverse() * dir
+	var side := ("front" if l.z > 0.0 else "back") if absf(l.z) >= absf(l.x) else ("right" if l.x < 0.0 else "left")
+	var clip := "non_melee_damage_" + side
+	if p.clip.get_file() in ["walk", "run"] and CombatClips.has_clip(SHOT_CLIP_SET, "non_melee_damage_walk_" + side):
+		clip = "non_melee_damage_walk_" + side
+	if not CombatClips.has_clip(SHOT_CLIP_SET, clip):
+		return false
+	var pc: PedCombat = PedCombat.of(self) if PedCombat.exists() else null
+	if pc != null and (pc.is_fighting(p) or pc.is_writhing(p)):
+		pc.stagger(p, SHOT_CLIP_SET, clip)
+		return true
+	var pop := _pop()
+	if p.scenario_index >= 0 and pop != null:
+		pop._scenario_used.erase(p.scenario_index)
+		p.scenario_index = -1
+	p.detach_prop()
+	if not CombatClips.play(p, SHOT_CLIP_SET, clip, 0.125, true):
+		return false
+	p.state = REACT
+	active[p] = {"task": Task.STAGGER, "source": source, "t": 0.0, "aim_t": 0.0, "phase": "", "prev": -1, "shot": true}
+	return true
 
 func _cower_step(p: AmbientPed, a: Dictionary, delta: float) -> void:
 	var kind := "stand" if int(a["task"]) == Task.COWER_STAND else "crouch"

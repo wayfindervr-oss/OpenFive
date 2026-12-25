@@ -16,6 +16,7 @@ extends RefCounted
 const PED_RADIUS := 0.3
 const PED_HEIGHT := 1.75
 const HEAD_FROM := 1.5       ## m above the feet: head / neck (headshot modifier)
+const CORPSE_NEAR_M := 2.5   ## a bullet passes nearer than this to a corpse's place, or does not meet it (CHOSEN: a body is within 1.3 m of it)
 const PED_HEALTH := 200.0
 const PED_DEAD_BELOW := 100.0
 ## vehicle impulse = ForceHitVehicle x this (INFERRED scale: the data's force is in the game's units)
@@ -72,6 +73,10 @@ static func shoot(shooter: Node3D, origin: Vector3, dir: Vector3, info: Dictiona
 	var q := PhysicsRayQueryParameters3D.create(origin, origin + dir * rng)
 	q.exclude = exclude
 	q.hit_back_faces = false
+	if not PedRagdoll.old_hits():
+		# (Jolt trial 12-08) the ragdolls' bodies are met as peds below (their capsule), not as the world: before, a
+		# bullet into a stumbling ped's arm or head body stopped there as a wall hit (a concrete puff, no damage)
+		q.collision_mask &= ~PedRagdoll.LAYER
 	var ts := Time.get_ticks_usec()
 	# glass round 11-03: on through shoot-through / broken glass (WorldGlass: the doors' panes), the panes passed
 	# kept for their effects and damage
@@ -100,12 +105,40 @@ static func shoot(shooter: Node3D, origin: Vector3, dir: Vector3, info: Dictiona
 				float(body.get("radius", PED_RADIUS)))
 		else:
 			t = _ray_capsule(origin, dir, (p as Node3D).global_position, PED_RADIUS, PED_HEIGHT)
-		if (p as Node).has_meta("qc_prone"):
+		# (Jolt trial 12-08) a ped whose ragdoll runs (staggering, knocked down, a writhing ped still in its stagger):
+		# the capsules along its bodies, feet / pelvis / chest / head; before, the standing capsule at its node (or the
+		# writhe's skeleton capsule, the animation's pose under the simulation), which the stumbling body leaves (2 of
+		# 6 shots of a burst went past the chest into the wall)
+		var chain := _ragdoll_segment(p) if body.is_empty() and not PedRagdoll.old_hits() else []
+		if not chain.is_empty():
+			t = _ray_chain(origin, dir, chain, PED_RADIUS)
+		elif (p as Node).has_meta("qc_prone"):
 			# a ped down on the ground (writhing): a capsule along its skeleton, pelvis to head
 			t = _ray_segment_capsule(origin, dir, _bone(p, "SKEL_Pelvis"), _bone(p, "SKEL_Head"), PED_RADIUS)
 		if t > 0.0 and t < dist:
 			dist = t
 			ped = p
+	# (Jolt trial 12-08; QC_OLD_RAGDOLL_HITS=1: none) the bodies of the ragdoll deaths: a capsule pelvis to head
+	var corpse: Node3D = null
+	if not PedRagdoll.old_hits() and RagdollPool._inst != null and is_instance_valid(RagdollPool._inst):
+		for c in RagdollPool._inst.corpse_list():
+			# (12-24: near the ray at all? A mission character's body lies as long as its script holds it, and there may be many)
+			var cv := ((c.get("sp") if c.has_method("hit_ok") else c) as Node3D).global_position + Vector3.UP * 0.5 - origin
+			var ct := cv.dot(dir)
+			if ct < -CORPSE_NEAR_M or ct > dist + CORPSE_NEAR_M or (cv - dir * ct).length_squared() > CORPSE_NEAR_M * CORPSE_NEAR_M:
+				continue
+			if c.has_method("hit_ok") and not c.call("hit_ok"):
+				continue   # (a mission character's body its script holds: script_ped_body.gd)
+			if not (c as Node3D).visible:
+				continue
+			var cs := _ragdoll_segment(c)
+			if cs.is_empty():
+				cs = [_bone(c, "SKEL_Pelvis"), _bone(c, "SKEL_Spine3"), _bone(c, "SKEL_Head")]
+			var tc := _ray_chain(origin, dir, cs, PED_RADIUS * 0.8)
+			if tc > 0.0 and tc < dist:
+				dist = tc
+				corpse = c
+				ped = null
 	ts = HeldWeapon.prof("shoot.peds", ts)
 	# lights round 11-07: a map lamp's glass (BreakableProps.shoot: the lamp groups of the light props near the ray) in
 	# front of everything else stops the bullet and breaks; QC_OLD_LAMPS=1: none
@@ -116,6 +149,7 @@ static func shoot(shooter: Node3D, origin: Vector3, dir: Vector3, info: Dictiona
 		if not lamp.is_empty():
 			dist = float(lamp["t"])
 			ped = null
+			corpse = null
 			hit = {}
 		ts = HeldWeapon.prof("shoot.lamps", ts)
 	var res := {"distance": dist, "kind": "none"}
@@ -129,6 +163,20 @@ static func shoot(shooter: Node3D, origin: Vector3, dir: Vector3, info: Dictiona
 		WorldGlass.damage_passed(glass, damage_at(info, origin.distance_to(glass[0]["position"])), dir)
 	if ped != null:
 		return _hit_ped(shooter, origin, dir, info, ped, dist, res)
+	if corpse != null:
+		# a corpse: the entry wound and the body's jerk (RagdollPool.corpse_hit); no damage, crime or death again
+		var cpos := origin + dir * dist
+		res["kind"] = "ped"
+		res["corpse"] = true
+		res["position"] = cpos
+		if PedCombat.exists():
+			var cpc := PedCombat.of(shooter)
+			var cpart := PedCombat.body_part(corpse, cpos, dir)
+			res["part"] = cpart
+			cpc.blood(cpart, str((info.get("fx", {}) as Dictionary).get("EffectGroup", "")), cpos, dir, true)
+		res["moved"] = RagdollPool.of(shooter).corpse_hit(corpse as AmbientPed, dir, cpos, str(res.get("part", "")), info)
+		_react(shooter, info, origin, dir, cpos, null, false)
+		return res
 	var tr := Time.get_ticks_usec()
 	_react(shooter, info, origin, dir, origin + dir * dist, null, false)
 	HeldWeapon.prof("miss.react", tr)
@@ -278,17 +326,35 @@ static func _hit_ped(shooter: Node3D, origin: Vector3, dir: Vector3, info: Dicti
 	var animal := AmbientAnimals.of_ped(ped)
 	if h < PED_DEAD_BELOW:
 		if animal or pc == null or not pc.die_writhing(ped):
-			CombatDeath.kill(ped, dir, "HEAD" if bool(res.get("headshot", false)) and part == "" else part, group)
+			CombatDeath.kill(ped, dir, "HEAD" if bool(res.get("headshot", false)) and part == "" else part, group, false, pos, info)
 		res["killed"] = true
 		tp = HeldWeapon.prof("hit.kill", tp)
+	elif ped is ScriptPed:
+		# shot reactions for missions 12-24: a mission character's body takes the bullet where its script allows it
+		if dmg > 0.0 and ShotTuning.on:
+			load("res://scripts/script_vm/script_shot.gd").wounded(ped, dir, pos, part, info, origin)
 	elif animal:
 		pass   # (animals round: no writhe or human stagger; its EVENT_DAMAGE response comes through PedReactions.ped_hit)
+	elif pc != null and RagdollPool.can_shot(ped) and not pc.is_writhing(ped):
+		# shot reactions 12-24: every near person's body takes the bullet, fighters and officers too; one hurt badly
+		# loses its balance and writhes once it is down (a leg shot alone no longer does that: the leg gives way)
+		var fights := pc.is_fighting(ped) or ped.is_in_group("qc_police")
+		if not RagdollPool.of(shooter).shot(ped as AmbientPed, dir, pos, part, info, false, origin, fights, h < PedCombat.WRITHE_BELOW) \
+				and h >= PedCombat.WRITHE_BELOW and PedReactions.exists():
+			PedReactions.of(shooter).shot_clip(ped as AmbientPed, dir, origin)
+		if h < PedCombat.WRITHE_BELOW:
+			writhing = pc.survived(ped, part, h)
 	elif pc != null:
 		writhing = pc.survived(ped, part, h)
+		if not writhing and ped is AmbientPed and PedReactions.exists():
+			PedReactions.of(shooter).shot_clip(ped as AmbientPed, dir, origin)   # (shot reactions 12-24: out of the ragdolls' range)
 		tp = HeldWeapon.prof("hit.survived", tp)
 		# world physics round: a near ped that keeps standing staggers as an active ragdoll first (RagdollPool)
 		if not writhing and not pc.is_fighting(ped) and RagdollPool.wants(ped):
 			RagdollPool.of(shooter).shot_stagger(ped as AmbientPed, dir, pos, origin)
+		elif ped is AmbientPed and not PedRagdoll.old_hits():
+			# (Jolt trial 12-08) a ped already staggering / knocked down takes the bullet on its ragdoll's bodies
+			RagdollPool.of(shooter).shot_live(ped as AmbientPed, dir, pos)
 	_react(shooter, info, origin, dir, pos, ped, bool(res.get("killed", false)))   # writhing peds: PedReactions leaves them
 	tp = HeldWeapon.prof("hit.react", tp)
 	# (animals round: shooting an animal is not one of crimeinformation.meta's crimes against peds -- INFERRED from
@@ -304,6 +370,35 @@ static func _hit_ped(shooter: Node3D, origin: Vector3, dir: Vector3, info: Dicti
 		(pv as GtaVehicle).last_shot_ms = Time.get_ticks_msec()
 		(pv as GtaVehicle).flee_until_ms = (pv as GtaVehicle).last_shot_ms + VehicleHits.FLEE_MS
 	return res
+
+## A ragdolling ped's hit chain (a bent body is not one capsule): its feet's middle (when on its feet), pelvis,
+## chest and head, by its bodies while they simulate, else by its skeleton (the recovery / get-up clip after the
+## blend, a frozen corpse: the clip's root motion carries the body away from the node); [] without a ragdoll.
+static func _ragdoll_segment(p: Node3D) -> Array:
+	var r := p.get_node_or_null("PedRagdoll") as PedRagdoll
+	if r == null and p is ScriptPed:
+		r = p.get_node_or_null("ShotBody/PedRagdoll") as PedRagdoll
+	if r == null or r.mode == PedRagdoll.Mode.FROZEN and r.sim == null and not p.get_meta("qc_dead", false):
+		return []
+	var pts: Array = []
+	for b in ["SKEL_L_Foot", "SKEL_R_Foot", "SKEL_Pelvis", "SKEL_Spine3", "SKEL_Head"]:
+		var q := r.body_point(b)
+		pts.append(q if q != Vector3.INF else _bone(p, b))
+	var out: Array = []
+	var feet: Vector3 = (pts[0] + pts[1]) * 0.5
+	if feet.y < (pts[2] as Vector3).y - 0.4:
+		out.append(feet)   # (on its feet: the legs count too)
+	out.append_array([pts[2], pts[3], pts[4]])
+	return out
+
+## The nearest entry of the ray into the capsules along a chain of points (radius r), or -1.
+static func _ray_chain(o: Vector3, d: Vector3, pts: Array, r: float) -> float:
+	var best := -1.0
+	for i in pts.size() - 1:
+		var t := _ray_segment_capsule(o, d, pts[i], pts[i + 1], r)
+		if t > 0.0 and (best < 0.0 or t < best):
+			best = t
+	return best
 
 static func _bone(p: Node3D, bone: String) -> Vector3:
 	var sk: Skeleton3D = p.get("skeleton") if "skeleton" in p else null

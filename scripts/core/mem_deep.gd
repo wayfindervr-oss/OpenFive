@@ -70,7 +70,7 @@ static func size_of(v: Variant, depth: int = 0) -> PackedInt64Array:
 					b += 16 + (s.length() + 1) * 4
 					a += 1
 		TYPE_OBJECT:
-			if v is Image and is_instance_valid(v):
+			if is_instance_valid(v) and v is Image:
 				b = (v as Image).get_data_size()
 				a = 1
 	return PackedInt64Array([b, a])

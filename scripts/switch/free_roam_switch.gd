@@ -153,7 +153,7 @@ func _snapshot() -> Dictionary:
 	var ammo: Dictionary = (pw.get("ammo") as Dictionary).duplicate()
 	var drawn := ""
 	var held: Variant = pw.get("held")
-	if held is Node and is_instance_valid(held):
+	if is_instance_valid(held) and held is Node:
 		var hn: Node = held
 		drawn = str(hn.get("weapon_name"))
 		var clip := int(hn.get("ammo_in_clip"))
@@ -172,7 +172,7 @@ func _restore(s: Dictionary) -> void:
 	if pw == null or s.is_empty():
 		return
 	var held: Variant = pw.get("held")
-	if held is Node and is_instance_valid(held):
+	if is_instance_valid(held) and held is Node:
 		var hn: Node = held
 		hn.queue_free()   # (its state is in the snapshot already: not pocketed into the pool being replaced)
 	pw.set("held", null)

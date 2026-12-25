@@ -158,6 +158,9 @@ func _one(m: String, t: String, x: float) -> bool:
 	var good: bool = found[0] and found[1] and dev < 0.05
 	if car.kind == "car" and not car.is_bike:
 		# overturned on its side (the 10-19 kerb flip): out clear of the body, beside it, on the floor
+		# (Jolt round 2) held STATIC: under Jolt a frozen KINEMATIC body's new transform is only the target of the next
+		# step's move, and a traffic car (KINEMATIC, TrafficPopulation._set_kinematic) stood upright again after one step
+		car.freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
 		car.freeze = true
 		car.global_transform = Transform3D(Basis(Vector3.BACK, PI * 0.5), car.global_position + Vector3.UP * 0.3)
 		await physics_frame

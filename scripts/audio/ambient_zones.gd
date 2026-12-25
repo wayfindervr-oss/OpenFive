@@ -852,7 +852,7 @@ func _stop_emitter(h: String) -> void:
 			if is_instance_valid(pl):
 				pl.queue_free()
 				_voices -= 1
-	elif n is Node and is_instance_valid(n):
+	elif is_instance_valid(n) and n is Node:
 		(n as Node).queue_free()
 
 ## Diagnostics (GtaAudio's periodic device-log line): what plays now.

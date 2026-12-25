@@ -50,6 +50,8 @@ var last_hit := {}               ## the last hit's details (tests)
 func _ready() -> void:
 	rng.seed = 7
 	process_physics_priority = 10   # after the vehicles have moved this step
+	# (Jolt round 2) the ragdoll pool from the start: it makes its spare body sets ahead of the first hit
+	(func() -> void: if is_inside_tree(): RagdollPool.of(self)).call_deferred()
 
 func _cam() -> Vector3:
 	var c := camera if camera != null else get_viewport().get_camera_3d()
@@ -112,7 +114,7 @@ func _check_car(car: GtaVehicle, vel: Vector3, dt: float, now: int) -> void:
 				# (a hit or a dive this step: the rest of this car's peds as they are now, as before)
 				if not is_instance_valid(p) or p.gone or p.state == AmbientPed.DRIVER or p.get_meta("qc_dead", false):
 					continue
-				if p.state == KNOCKED or not p.visible:
+				if not p.visible or p.state == KNOCKED and not _shot_down(p):
 					continue
 				pp = _ped_point(p)
 			var dx2 := pp.x - cpos.x
@@ -175,11 +177,39 @@ func _ped_points(frame: int) -> Array:
 	for p in peds.peds:
 		if not is_instance_valid(p) or p.gone or p.state == AmbientPed.DRIVER or p.get_meta("qc_dead", false):
 			continue
-		if p.state == KNOCKED or not p.visible:
+		if not p.visible or p.state == KNOCKED and not _shot_down(p):
 			continue
 		_pp.append([p, _ped_point(p)])
 	_pp_tick = frame
 	return _pp
+
+## (round 3) Held by a shot's ragdoll, or getting up from one: a car over it still kills it (_run_over). One a car has knocked
+## down is left alone, as before.
+static func _shot_down(p: AmbientPed) -> bool:
+	if not ShotTuning.on:
+		return false
+	var r := p.get_node_or_null("PedRagdoll") as PedRagdoll
+	return r != null and not r.dead and r.of_shot
+
+## A car over someone who was shot: its speed's damage, and only what kills counts (his body is pushed by the hull anyway).
+func _run_over(car: GtaVehicle, p: AmbientPed, vel: Vector3) -> void:
+	var dmg := DAMAGE_K * vel.length_squared()
+	var h := float(p.get_meta("qc_health", CombatHits.PED_HEALTH)) - dmg
+	if p.get_meta("qc_invincible", false) or h >= CombatHits.PED_DEAD_BELOW:
+		return
+	p.set_meta("qc_health", h)
+	stats["hits"] += 1
+	stats["kills"] += 1
+	var player_car := is_player_car(car, _cam())
+	var at := p.global_position + Vector3.UP * 0.4
+	last_hit = {"speed": vel.length(), "damage": dmg, "killed": true, "ped": p, "car": car, "player": player_car}
+	_later.append([_blood.bind(p, at, vel.normalized(), true), "blood"])
+	_later.append([_sound.bind(car, at, vel.length()), "sound"])
+	CombatDeath.kill(p, vel, "", "", false)
+	var r := p.get_node_or_null("PedRagdoll") as PedRagdoll
+	if r != null and r.is_live():
+		r.push_at(at, vel * 0.6 + Vector3.UP * 0.8, 1.5)
+	_crime_and_events(p, car, player_car, true)
 
 ## Where a car's box meets a ped: its position, or a diving ped's where its clip has carried its body.
 func _ped_point(p: AmbientPed) -> Vector3:
@@ -206,7 +236,7 @@ func _check_ped(car: GtaVehicle, p: AmbientPed, pp: Vector3, vel: Vector3, v_loc
 			return
 		_last_hit[key] = now
 		_hit(car, p, vel, c_local, mn, mx)
-	elif p.state != DODGE and vel.length() > DODGE_MIN_V:
+	elif p.state != DODGE and p.state != KNOCKED and vel.length() > DODGE_MIN_V:
 		_maybe_dodge(car, p, v_local, c_local, mn, mx, now)
 
 ## Entry parameter (0..1) of the segment a -> b into the box [mn, mx] (x-z slabs; y checked by the caller), -1 none.
@@ -244,6 +274,9 @@ func _hit(car: GtaVehicle, p: AmbientPed, vel: Vector3, c_local: Vector3, mn: Ve
 	FrameProbe.add("physics.ped_hit", us)
 
 func _hit_body(car: GtaVehicle, p: AmbientPed, vel: Vector3, c_local: Vector3, mn: Vector3, mx: Vector3) -> void:
+	if p.state == KNOCKED:
+		_run_over(car, p, vel)
+		return
 	var xf := car.global_transform
 	# the contact: the box face the ped is nearest outside of (car frame), its normal towards the ped
 	var q := c_local.clamp(mn, mx)
@@ -327,18 +360,26 @@ func _knock(p: AmbientPed, car: GtaVehicle, vel: Vector3, hit_vel: Vector3, at: 
 	# the stumble clip: the balance recovery whose lean runs most along the push (the push in the ped's frame)
 	var clip := _stagger_clip(p, n)
 	var prev_state := p.state
-	p.state = KNOCKED
+	if ShotTuning.on:
+		RagdollPool._hold(p, car.global_position, false)   # (round 3: from here the pool has it: "WHO HAS A PERSON")
+	else:
+		p.state = KNOCKED
 	var r := RagdollPool.of(self).knock(p, STAGGER_DICT, clip, Vector3.ZERO,
 		hit_vel * (1.0 if falls else 0.6), at, top, 0.18 if v_imp > 5.0 else (0.45 if falls else -1.0),
 		_on_knock_done.bind(car.global_position, null if player_car else car))
 	if r == null:
+		if p.has_meta("qc_held"):
+			p.remove_meta("qc_held")
 		p.state = prev_state
 		peds._shove(p, vel.normalized() * 1.2)
 
 ## `by`: the car that knocked the ped down when it is not the player's (combat round 10-27: the ped's EVENT_DAMAGE
-## is then not the player's doing; before, a ped knocked down by the traffic fought the player).
-func _on_knock_done(ped: AmbientPed, alive: bool, from: Vector3, by: Node3D = null) -> void:
+## is then not the player's doing; before, a ped knocked down by the traffic fought the player). Untyped: the car may be gone
+## by now (a police car when the stars end), and a freed one in a typed argument is a call that never happens.
+func _on_knock_done(ped: AmbientPed, alive: bool, from: Vector3, by: Variant = null) -> void:
 	if not alive or not is_instance_valid(ped) or ped.get_meta("qc_dead", false):
+		return
+	if ShotTuning.on and RagdollPool.hand_back(ped):
 		return
 	# back to the population: walking away from the car (the population's own walk-away)
 	var away := ped.global_position - from
@@ -348,7 +389,7 @@ func _on_knock_done(ped: AmbientPed, alive: bool, from: Vector3, by: Node3D = nu
 	ped.state_t = 0.0
 	ped.play("loco", "", "walk", 0.3)
 	if PedReactions.exists():
-		PedReactions.of(self).ped_hit(ped, from, false, by if by != null and is_instance_valid(by) else null)
+		PedReactions.of(self).ped_hit(ped, from, false, by if is_instance_valid(by) else null)
 
 func _stagger_clip(p: AmbientPed, push: Vector3) -> String:
 	return stagger_clip_for(p, push)

@@ -1798,6 +1798,12 @@ func _officer(u: Unit, o: AmbientPed, delta: float) -> void:
 	if not is_instance_valid(o) or o.get_meta("qc_dead", false):
 		u.officers.erase(o)
 		return
+	if ShotTuning.on:
+		if RagdollPool.holds(o):
+			return   # (hit; its body is a ragdoll's until it is steady again)
+		if PedCombat.exists() and PedCombat.of(self).is_writhing(o):
+			o.advance(delta)   # (round 3: down for good, PedCombat has him; before he sprang up into his aim and fired on)
+			return
 	var target := player.global_position if wanted.seen else wanted.last_seen
 	var to := target - o.global_position
 	to.y = 0.0
@@ -2128,6 +2134,12 @@ func _remove(u: Unit) -> void:
 			o.remove_from_group("qc_shootable_peds")
 			o.visible = false
 			o.process_mode = Node.PROCESS_MODE_DISABLED
+			if ShotTuning.on:
+				RagdollPool.forget(o)
+				if PedCombat.exists():
+					PedCombat.of(self).fighters.erase(o)   # (he bled to death in the pool, or on his next beat)
+				if o.has_meta("qc_prone"):
+					o.remove_meta("qc_prone")
 			if not _pool.has(o.model):
 				_pool[o.model] = []
 			_pool[o.model].append(o)

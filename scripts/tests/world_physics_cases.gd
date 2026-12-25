@@ -249,9 +249,12 @@ func _case_pool() -> void:
 			check(false, "ped loads")
 			return
 		peds.append(p)
-	await get_tree().physics_frame
+	# (Jolt round 2) the pool from the start, as PedImpacts makes it in the game: its spare body sets are made ahead
 	var pool := RagdollPool.of(self)
+	for _i in 8:
+		await get_tree().physics_frame
 	var build_max := 0
+	RagdollPool.start_costs.clear()
 	var t0 := Time.get_ticks_usec()
 	for p in peds:
 		var tb := Time.get_ticks_usec()
@@ -268,6 +271,10 @@ func _case_pool() -> void:
 		if pool.count_live() == 0 and all_frozen_at < 0.0:
 			all_frozen_at = i * DT
 			break
+	var costs: Array = RagdollPool.start_costs.slice(-6)
+	for c in costs:
+		build_max = maxi(build_max, int(c[0]))
+	print("     pool: each death's ragdoll (total / build / start / [make, joints, add, place] us): %s, spare sets used %d" % [costs, PedRagdoll.spares_used])
 	print("     pool: 6 kills in %.2f ms (one ragdoll built in %.2f ms at most, PedRagdoll.build %.2f ms), max live %d, all settled at %.1f s" % [
 		kill_us / 1000.0, build_max / 1000.0, PedRagdoll.build_us_last / 1000.0, max_live, all_frozen_at])
 	check(max_live <= RagdollPool.MAX_LIVE, "pool: at most %d live (%d)" % [RagdollPool.MAX_LIVE, max_live])

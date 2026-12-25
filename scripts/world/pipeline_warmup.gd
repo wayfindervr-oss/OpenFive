@@ -515,8 +515,8 @@ func _restore() -> void:
 		(p as Node).queue_free()
 	_proxies.clear()
 	for s in _shown:
-		var n3 := s[0] as Node3D
-		if is_instance_valid(n3):
+		if is_instance_valid(s[0]):
+			var n3 := s[0] as Node3D
 			n3.visible = false
 			n3.global_transform = s[1]
 	_shown.clear()

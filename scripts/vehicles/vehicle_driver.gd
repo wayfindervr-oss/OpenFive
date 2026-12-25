@@ -325,7 +325,7 @@ func nearest_enterable() -> GtaVehicle:
 
 ## A vehicle the player can get into now: spawned, drawn, not a train carriage.
 static func enterable(v: Object) -> bool:
-	if not (v is GtaVehicle) or not is_instance_valid(v):
+	if not is_instance_valid(v) or not (v is GtaVehicle):
 		return false
 	var g := v as GtaVehicle
 	# (a blown-up wreck cannot be entered: vehicles round 10-26, the destroyed jet flown again)

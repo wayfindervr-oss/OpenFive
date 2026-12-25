@@ -366,6 +366,8 @@ static func _give(host, h: int, task: Array) -> void:
 				host.sequences[id].get_or_add("tasks", []).push_back(task)
 				return
 		return
+	if h != host.player_handle() and host.entity_state(h).has("death"):
+		return   # (nor is he given one)
 	host.cancel_sequence(h)
 	host.give_task(h, task)
 	if task[0] == "waypoint":
@@ -500,12 +502,18 @@ static func advance(host, delta: float) -> void:
 	_track_speeds(host, delta)
 	_player_climb_input(host)
 	for ch in host.active_handles():
-		if host._state.has(ch) and host._state[ch].has("climb"):
+		if host._state.has(ch) and host._state[ch].has("climb") and (not host._state[ch].has("death") or ch == host.player_handle()):
 			_advance_climb(host, ch, host._state[ch], delta)
 	for h in host.active_handles():
 		if not host._state.has(h):
 			continue
 		var st: Dictionary = host._state[h]
+		if st.has("death") and h != host.player_handle():
+			# (12-24) the dead have no task, no route and no leader: only their seat takes them along. 0.1 knew a dead ped by the
+			# death clip it held; a body at rest holds none, and a dead companion got up and followed (test stay)
+			if int(st.get("vehicle", 0)) != 0:
+				_ride(host, h, st)
+			continue
 		if PedEvents.reacting(st):
 			# missions round 28: a seated ped still rides along (trevor1's Wade, reacting to the trailer park's gunfire in
 			# Trevor's truck, was left at the start: "Wade was abandoned"); QC_OLD_REACT_RIDE=1: as before

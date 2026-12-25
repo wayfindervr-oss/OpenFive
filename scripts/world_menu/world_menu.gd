@@ -1018,7 +1018,7 @@ func _enforce(delta: float) -> void:
 	if infinite_ammo:
 		var pw := weapons()
 		var held: Variant = pw.get("held") if pw != null else null
-		if held is HeldWeapon and is_instance_valid(held):
+		if is_instance_valid(held) and held is HeldWeapon:
 			var hw := held as HeldWeapon
 			if hw.clip_size() > 0 and hw.ammo_in_clip < hw.clip_size():
 				hw.ammo_in_clip = hw.clip_size()

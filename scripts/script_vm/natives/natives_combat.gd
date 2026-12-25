@@ -102,6 +102,16 @@ static func _health(vm, host) -> void:
 	vm.register("EXPLODE_PED_HEAD", func(v, _t, a: Array) -> Variant:
 		c.damage(v.as_int(a[0]), 1000.0, 0, v.as_int(a[1]))
 		return null)
+	# (ped, bits): 1 << eRagdollBlockingFlags; script_shot.gd reads the bullets' bit. Like SET_PED_CAN_RAGDOLL below, by
+	# name only: their hashes in this build are not known, so the game's scripts do not reach them yet
+	vm.register("SET_RAGDOLL_BLOCKING_FLAGS", func(v, _t, a: Array) -> Variant:
+		var st: Dictionary = host.entity_state(v.as_int(a[0]))
+		st["ragdoll_block"] = int(st.get("ragdoll_block", 0)) | v.as_int(a[1])
+		return null)
+	vm.register("CLEAR_RAGDOLL_BLOCKING_FLAGS", func(v, _t, a: Array) -> Variant:
+		var st: Dictionary = host.entity_state(v.as_int(a[0]))
+		st["ragdoll_block"] = int(st.get("ragdoll_block", 0)) & ~v.as_int(a[1])
+		return null)
 	for n in ["SET_PED_SUFFERS_CRITICAL_HITS", "SET_PED_CAN_RAGDOLL", "SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT",
 			"SET_PED_DIES_WHEN_INJURED", "SET_PED_DIES_IN_WATER", "SET_PED_CAN_BE_TARGETTED", "SET_PED_DROPS_WEAPONS_WHEN_DEAD",
 			"SET_PED_CONFIG_FLAG", "SET_ENTITY_PROOFS", "SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE", "SET_PED_GET_OUT_UPSIDE_DOWN_VEHICLE",

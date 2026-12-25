@@ -337,8 +337,10 @@ func _held_same() -> bool:
 		return false
 	for i in _hold_nodes.size():
 		var h: Array = _hold_nodes[i]
+		if not is_instance_valid(h[0]):
+			return false
 		var n := h[0] as Node3D
-		if not is_instance_valid(n) or _attached[i] != h[3] or n.transform != h[1] or (h[2] != null and n.visible != h[2]):
+		if _attached[i] != h[3] or n.transform != h[1] or (h[2] != null and n.visible != h[2]):
 			return false
 	return true
 
@@ -387,9 +389,9 @@ func process(delta: float) -> void:
 	# the magazine out of view on the reload's long stretch
 	for e in _attached:
 		var bi: int = e[1]
+		if not is_instance_valid(e[0]):
+			continue   # (before `as`: it reads the freed object in a release build)
 		var node := e[0] as Node3D
-		if not is_instance_valid(node):
-			continue
 		var g := skel.get_bone_global_pose(bi) * skel.get_bone_global_rest(bi).affine_inverse()
 		node.transform = g * (e[2] as Transform3D)
 		if skel.get_bone_name(bi) in MAG_BONES:
@@ -406,10 +408,10 @@ func process(delta: float) -> void:
 		_hold_nodes = []
 		_hold_ok = true
 		for e in _attached:
-			var hn := e[0] as Node3D
-			if not is_instance_valid(hn):
+			if not is_instance_valid(e[0]):
 				_hold_ok = false
 				break
+			var hn := e[0] as Node3D
 			_hold_nodes.append([hn, hn.transform, hn.visible if skel.get_bone_name(int(e[1])) in MAG_BONES else null, e])
 
 func _probe() -> Array:

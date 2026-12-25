@@ -41,7 +41,7 @@ static func play(rt, oid: int, args) -> int:
 	var mgr := PtfxManager.of(rt.host)
 	var h := 0
 	var actor = rt.actors.get(parent, {}).get("node") if parent >= 0 else null
-	if actor is Node3D and is_instance_valid(actor):
+	if is_instance_valid(actor) and actor is Node3D:
 		# offsets of attached effects are relative to the parent object
 		h = mgr.start(fxlist, fx, (actor as Node3D).global_transform * local, 1.0, false, actor, local)
 	else:

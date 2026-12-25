@@ -19,7 +19,8 @@ extends RefCounted
 ##              after the fall-off (CombatHits.damage_at); the muzzle flash and the shot's sound are the weapon's
 ##   TASK_SHOOT_AT_COORD fires the same way at a point for its duration
 ## A ped killed by the player's gun (CombatHits -> CombatDeath) or by a script ped keeps its body (mission peds stay
-## until the script deletes them or lets them go) and falls with the game's dam_ko@shot clip when it is exported.
+## until the script deletes them or lets them go) and falls as a body near the camera (shot reactions for missions 12-24:
+## script_shot.gd has the rules), else with the game's dam_ko@shot clip when it is exported.
 
 const NativesWorld := preload("res://scripts/script_vm/natives/natives_world.gd")
 const PED_HEALTH := 200.0
@@ -112,6 +113,9 @@ func set_health(h: int, v: float) -> void:
 			_died(h, 0, 0)
 		elif n.get_meta("qc_dead", false):
 			n.set_meta("qc_dead", false)  # revived (SET_ENTITY_HEALTH on a dead ped: the script's choice)
+			var b := n.get_node_or_null("ShotBody")
+			if b != null:
+				b.call("revive")
 			st.erase("death")
 			host.mark_dead(h, false)
 	else:
@@ -188,8 +192,11 @@ func damage(h: int, amount: float, source: int, weapon: int) -> void:
 		st["armour"] = float(st.get("armour", 0.0)) - a2
 		var left := health(h) - (amount - a2)
 		n.set_meta("qc_health", left)
+		var shot := _round(h, st, source, weapon, left < DEAD_BELOW)
 		if left < DEAD_BELOW:
-			_died(h, source, weapon)
+			_died(h, source, weapon, Vector3.ZERO, shot)
+		elif not shot.is_empty():
+			_shot_cls().react(host, h, shot, false)
 	else:
 		st["health"] = float(st.get("health", 1000.0)) - amount
 
@@ -200,11 +207,30 @@ func _record(h: int, source: int, weapon: int) -> void:
 	if source != 0 and host.is_ped(source):
 		st.get_or_add("damaged_by", {})[-1] = weapon  # any ped
 
+## The rules of who reacts to a bullet with its body (loaded at the first shot: _cls).
+static var _shot_rules: GDScript
+static func _shot_cls() -> GDScript:
+	if _shot_rules == null:
+		_shot_rules = load("res://scripts/script_vm/script_shot.gd")
+	return _shot_rules
+
+## The round of a damage() that its body takes ([]: none, or it stays on its clips): any lethal one, else the player's.
+func _round(h: int, st: Dictionary, source: int, weapon: int, kills: bool) -> Array:
+	if source == 0 or not kills and source != host.player_handle() or not host.is_inside_tree() \
+			or not _shot_cls().allowed(host, h, st, kills):
+		return []
+	return _shot_cls().round_of(host, h, source, weapon)
+
 ## The player's gun killed a script ped (CombatDeath.kill's hook): keep the body, record the death.
 func _on_kill(dir: Vector3, h: int) -> void:
-	_died(h, host.player_handle(), host.entity_state(host.player_handle()).get("weapon", 0), dir)
+	var n: Node3D = host.entity(h)
+	var shot: Array = n.get_meta("qc_shot", []) if n != null else []
+	if not shot.is_empty() and not _shot_cls().allowed(host, h, host.entity_state(h), true):
+		shot = []
+	_died(h, host.player_handle(), host.entity_state(host.player_handle()).get("weapon", 0), dir, shot)
 
-func _died(h: int, source: int, weapon: int, dir := Vector3.ZERO) -> void:
+## `shot`: the round its body falls to (script_shot.gd react's; []: the clip).
+func _died(h: int, source: int, weapon: int, dir := Vector3.ZERO, shot := []) -> void:
 	var st: Dictionary = host.entity_state(h)
 	if st.has("death"):
 		return
@@ -221,12 +247,23 @@ func _died(h: int, source: int, weapon: int, dir := Vector3.ZERO) -> void:
 	if n.get_meta("qc_health", PED_HEALTH) >= DEAD_BELOW:
 		n.set_meta("qc_health", 0.0)
 	host.clear_tasks(h)
-	st.erase("move")
+	for k in ["move", "waypoint", "climb", "seq_id", "sequence_step", "seq_running", "reaction", "ragdoll"]:
+		st.erase(k)   # (what only the living do; "group" stays: a script that revives him finds him in it)
 	var gun = st.get("gun_node")
-	if gun is Node and is_instance_valid(gun):
+	if is_instance_valid(gun) and gun is Node:   # (in this order: `is` on a freed gun left the function, and the dead man standing)
 		(gun as Node).queue_free()
 	st.erase("gun_node")
-	# the fall: the game's dam_ko@shot torso clip away from the shot, held at its last frame (when exported)
+	if not shot.is_empty() and _shot_cls().react(host, h, shot, true):
+		return   # (its body falls)
+	if st.has("body") and st["body"].call("die"):
+		return   # (killed by the script while it staggers)
+	death_clip(h, dir)
+
+## The fall of 0.1: the game's dam_ko@shot torso clip away from the shot, held at its last frame (when exported).
+func death_clip(h: int, dir: Vector3) -> void:
+	var n: Node3D = host.entity(h)
+	if n == null:
+		return
 	var clip := "ko_shot_torso_f"
 	if dir != Vector3.ZERO and n.is_inside_tree():
 		var local := n.global_basis.inverse() * dir
@@ -325,6 +362,8 @@ func tick(delta: float) -> void:
 		if host.entity(h) == null or is_dead(h):
 			st.erase("combat")
 			continue
+		if st.has("body"):
+			continue   # (its body reacts to a shot: the fight goes on after it)
 		_fight(h, st, st["combat"], delta)
 
 func _fight(h: int, st: Dictionary, c: Dictionary, delta: float) -> void:
@@ -392,7 +431,7 @@ func _shot(h: int, n: Node3D, info: Dictionary, me: Vector3, aim: Vector3, targe
 	stats.shots += 1
 	var muzzle := me + Vector3(0, 0.35, 0)
 	var gun = host.entity_state(h).get("gun_node")
-	if gun is Node3D and is_instance_valid(gun):
+	if is_instance_valid(gun) and gun is Node3D:
 		muzzle = (gun as Node3D).global_transform * (WeaponData.bone(info, "Gun_Muzzle").get("pos", Vector3.ZERO) as Vector3)
 	if n.is_inside_tree():
 		var fx: Dictionary = info.get("fx", {})
@@ -469,7 +508,7 @@ func arm(h: int) -> void:
 	var st: Dictionary = host.entity_state(h)
 	var wname := weapon_name(int(st.get("weapon", UNARMED)))
 	var old = st.get("gun_node")
-	if old is Node and is_instance_valid(old):
+	if is_instance_valid(old) and old is Node:   # (12-24: `is` on a freed gun is a script error: the new gun never came)
 		if String((old as Node).get_meta("weapon", "")) == wname:
 			return
 		(old as Node).queue_free()

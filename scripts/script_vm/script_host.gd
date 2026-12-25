@@ -1651,6 +1651,8 @@ func change_player_ped(new_h: int) -> bool:
 		old_seat = -1 if cur != null and is_instance_valid(cur) else int(entity_state(old).get("seat", -1))
 		player_leave_vehicle()
 	var nst0 := entity_state(new_h)
+	if nst0.has("body"):
+		nst0["body"].call("script_takes")   # (it was staggering from a shot: script_ped_body.gd)
 	var new_veh := int(nst0.get("vehicle", 0)) if entity(int(nst0.get("vehicle", 0))) != null else 0
 	var new_seat := int(nst0.get("seat", -1))
 	if not player_switch.is_empty() and int(player_switch.get("to", 0)) == new_h:
@@ -1681,8 +1683,10 @@ func change_player_ped(new_h: int) -> bool:
 		ost["vehicle"] = old_veh
 		ost["last_vehicle"] = old_veh
 		ost["seat"] = old_seat
+	combat.arm(old)   # (12-24: he holds his gun; the one of his last body went with it)
 	# the player takes the target's place
 	target.queue_free()
+	nst0.erase("gun_node")   # (it goes with the target's body)
 	_entities[new_h] = player
 	_player_handle = new_h
 	if new_model != "":
@@ -1752,6 +1756,8 @@ func cancel_sequence(h: int) -> void:
 const TASKS_MAX := 8
 
 func give_task(h: int, task: Array) -> void:
+	if h != _player_handle and (_state.get(h, {}) as Dictionary).has("death"):
+		return   # (12-24: a dead ped takes no task: NativesWaypoints.advance)
 	var tasks: Array = entity_state(h).get_or_add("tasks", [])
 	tasks.push_back(task)
 	if h == 0 or OLD_HANDLES or tasks.size() <= TASKS_MAX:
@@ -1901,6 +1907,7 @@ func scene_add_ped(id: int, ped: int, dict: String, anim: String) -> void:
 
 func scene_add_entity(id: int, h: int, dict: String, anim: String) -> void:
 	var sc: Dictionary = scenes.get(id, {})
+	entity_state(h).erase("scene_flags")   # (TASK_SYNCHRONIZED_SCENE sets them after this)
 	if sc.is_empty() or entity(h) == null:
 		return  # no such entity (e.g. the male hostages, which come from the pro_mcs_1 cutscene's entities)
 	# a ped is in one scene at a time: left in its previous one, that scene went on posing it once a later task

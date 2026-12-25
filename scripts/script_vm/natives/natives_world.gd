@@ -257,9 +257,11 @@ static func _install_entities(vm, host) -> void:
 	vm.register("IS_PLAYER_READY_FOR_CUTSCENE", func(_v, _t, _a: Array) -> Variant: return 1)
 	# IS_PED_RAGDOLL (0x8BF5256C439DF778, probe-eliminated: true only while ragdolling). The host has no ragdoll
 	# physics, so no ped ever ragdolls. TODO: true while a ped is in a ragdoll / knocked-down state once it has one.
-	# true while a ped stumbles from a shove (ped_events.gd); the host has no other ragdoll yet
+	# true while a ped stumbles from a shove (ped_events.gd), and while the physics has the body of one that was shot
+	# (script_ped_body.gd, 12-24): staggering or falling, not getting up; INFERRED: not of a corpse at rest
 	vm.register("IS_PED_RAGDOLL", func(v, _t, a: Array) -> Variant:
-		return 1 if float(host.entity_state(v.as_int(a[0])).get("ragdoll", 0.0)) > 0.0 else 0)
+		var st: Dictionary = host.entity_state(v.as_int(a[0]))
+		return 1 if float(st.get("ragdoll", 0.0)) > 0.0 or st.has("body") and st["body"].ragdolling() else 0)
 	vm.register("CAN_PLAYER_START_MISSION", func(_v, _t, _a: Array) -> Variant: return 1)
 	vm.register("GET_PLAYER_WANTED_LEVEL", func(_v, _t, _a: Array) -> Variant: return host.wanted_level())
 	vm.register("SET_PLAYER_WANTED_LEVEL", func(v, _t, a: Array) -> Variant:

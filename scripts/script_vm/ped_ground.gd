@@ -26,7 +26,7 @@ const RECHECK_S := 1.0    ## s between probes of a ped that has not moved
 static func free_to_settle(host, h: int, st: Dictionary) -> bool:
 	if h == host.player_handle() or int(st.get("vehicle", 0)) != 0:
 		return false
-	if st.has("attach") or st.has("climb") or st.has("waypoint") or bool(st.get("frozen", false)):
+	if st.has("attach") or st.has("climb") or st.has("waypoint") or bool(st.get("frozen", false)) or st.has("body"):
 		return false
 	var a: Array = st.get("anim", [])
 	return not (a.size() >= 3 and int(a[2]) >= 0)  # a synchronized scene places it (a[2] = scene id)

@@ -287,6 +287,8 @@ static func _peds(vm, host) -> void:
 		var h: int = v.as_int(a[0])
 		host.clear_tasks(h)
 		var st: Dictionary = host.entity_state(h)
+		if st.has("body"):
+			st["body"].script_takes()   # (out of its reaction to a shot at once: script_ped_body.gd)
 		# (only out of a vehicle at rest, no playback and no drive speed: family1 clears a gang member (278 in the logged
 		# run, frame 15284) riding in the chase and fails FAM1_GNAFAIL if he is put out; INFERRED narrowing)
 		var veh0: int = int(st.get("vehicle", 0))
@@ -351,6 +353,8 @@ static func _scenes(vm, host) -> void:
 			host.entity_state(v.as_int(a[0])).erase("waypoint")
 			host.entity_state(v.as_int(a[0])).erase("move")
 		host.scene_add_ped(v.as_int(a[1]), v.as_int(a[0]), _s(v, t, a[2]), _s(v, t, a[3]))
+		if a.size() > 7:   # (whether a lethal shot takes the ped out of it as a body: script_shot.gd)
+			host.entity_state(v.as_int(a[0]))["scene_flags"] = [v.as_int(a[6]), v.as_int(a[7])]
 		return null)
 	# (entity, scene, anim, dict, ...): note the clip before the dictionary, as nativedb has it
 	vm.register("PLAY_SYNCHRONIZED_ENTITY_ANIM", func(v, t, a: Array) -> Variant:

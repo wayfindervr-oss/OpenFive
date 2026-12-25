@@ -708,7 +708,7 @@ const EXIT_RUNNING_MS := 3.0
 var _left: Array = []   ## vehicles the player got out of (diagnostics: an engine left running on one is logged)
 
 static func engine_off_on_exit(v: Node) -> void:
-	if v is GtaVehicle and is_instance_valid(v) and absf((v as GtaVehicle).speed) < EXIT_RUNNING_MS:
+	if is_instance_valid(v) and v is GtaVehicle and absf((v as GtaVehicle).speed) < EXIT_RUNNING_MS:
 		(v as GtaVehicle).engine_on = false
 
 func _seated_vehicle() -> Node:

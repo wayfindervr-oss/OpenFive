@@ -113,7 +113,7 @@ static func raise(host, h: int, event: String) -> String:
 	return task
 
 static func reacting(st: Dictionary) -> bool:
-	return st.has("reaction") or float(st.get("ragdoll", 0.0)) > 0.0
+	return st.has("reaction") or float(st.get("ragdoll", 0.0)) > 0.0 or st.has("body")   # ("body": script_ped_body.gd)
 
 ## A shove: the ped stumbles, then (unless it blocks events) responds to being knocked into.
 static func shove(host, h: int) -> void:
@@ -153,7 +153,7 @@ static func advance(host, delta: float) -> void:
 			st.reaction.left -= delta
 			if st.reaction.left <= 0.0:
 				st.erase("reaction")
-		if h == lead or pn == null or not host.is_ped(h):
+		if h == lead or pn == null or not host.is_ped(h) or st.has("death"):
 			continue
 		var n: Node3D = host.entity(h)
 		if n == null:

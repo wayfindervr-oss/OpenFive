@@ -20,6 +20,18 @@ that takes most of a day.
   into the vault, and there is a gap in the ceiling beside it. A few other walls and doors that break in missions may be
   missing in the same way.
 
+## Shooting and falling
+
+* **How people react to being shot is close to the game, not the same.** They stagger, hold the wound, limp, fall and get
+  up depending on the gun and where they are hit, but feet slide in some falls and people knocked down by a car sink a
+  little into the ground.
+* **Someone who gets up after being shot runs away.** In the game they don't always.
+* **Explosions and punches don't throw mission characters.** They hurt or kill them on the spot. Your bullets do move
+  mission characters, except in vehicles and during some scripted scenes.
+* **The character you switched away from can't be shot** while they are still standing nearby.
+* **Many deaths use the game's own animations**, for example a shot to the chest on open ground. At most four people
+  fall freely at once.
+
 ## Performance
 
 * **The frame rate drops below 72 when it gets busy.** These are averages from test runs on a Quest 3 at the Normal
@@ -27,6 +39,9 @@ that takes most of a day.
   city by day, and 41 to 48 fps driving or shooting at night. The headset smooths this out, but you will notice it in
   shoot-outs and in the city at night. In a 28-minute test session the frame rate at the end was about the same as at
   the start. Longer sessions haven't been measured.
+* **Now and then a whole session runs slower.** In 2 of our last 16 test starts the graphics took about a third longer from
+  the start (60 fps where the others had 70). The cause isn't known. If it feels slow from the beginning, close the app
+  and start it again.
 * **Short freezes remain.** Now and then a frame takes 0.1 to 0.2 seconds, for example when the first police car arrives
   or when a random event starts nearby. Starting the story still has pauses of 0.4 to 1 second in and just after its
   first scene.

@@ -192,10 +192,11 @@ func buddy_killed(p: AmbientPed, source: Vector3) -> void:
 	var fd: Dictionary = b.get("flee_during_combat", {})
 	if not bool(fd.get("enabled", false)) or threat_kind(_player_weapon()) != "armed" or not is_fighting(p):
 		return
+	# (one the ragdoll has loses heart too, and flees once it is up: PedReactions._start leaves it with RagdollPool.then)
 	if rng.randf() >= float(fd.get("buddy_killed_scary", 0.0)):
 		return
 	var f: Dictionary = fighters.get(p, {})
-	if f.get("gun") is Node3D and is_instance_valid(f["gun"]):
+	if is_instance_valid(f.get("gun")) and f["gun"] is Node3D:
 		(f["gun"] as Node3D).get_parent().queue_free()
 	fighters.erase(p)
 	p.set_meta("qc_fights", false)
@@ -354,17 +355,26 @@ static func body_part(ped: Node3D, at: Vector3, dir := Vector3.ZERO) -> String:
 		return ""
 	var best := ""
 	var bd := INF
+	# (round 3) while its ragdoll runs a person is where its bodies are: the skeleton read here has the animation's pose, standing
+	# where it was hit first, and a head on the ground was a shin
+	var rag: PedRagdoll = null
+	if ShotTuning.on:
+		rag = ped.get_node_or_null("PedRagdoll") as PedRagdoll
+		if rag == null:
+			rag = ped.get_node_or_null("ShotBody/PedRagdoll") as PedRagdoll   # (a mission character's: script_ped_body.gd)
+		if rag != null and rag.sim == null:
+			rag = null
 	for part in PARTS:
 		var a := sk.find_bone(str(PARTS[part][0]))
 		if a < 0:
 			continue
-		var pa := sk.global_transform * sk.get_bone_global_pose(a).origin
+		var pa := _bone_at(sk, a, rag)
 		var pb := pa
 		var b := sk.find_bone(str(PARTS[part][1])) if str(PARTS[part][1]) != "" else -1
 		if b >= 0:
-			pb = sk.global_transform * sk.get_bone_global_pose(b).origin
+			pb = _bone_at(sk, b, rag)
 		elif part == "HEAD":
-			pb = pa + Vector3.UP * 0.15
+			pb = pa + (Vector3.UP if rag == null else rag.bone_up("SKEL_Head")) * 0.15
 		var d: float
 		if dir != Vector3.ZERO:
 			var cp := Geometry3D.get_closest_points_between_segments(at, at + dir * THROUGH_M, pa, pb)
@@ -375,6 +385,13 @@ static func body_part(ped: Node3D, at: Vector3, dir := Vector3.ZERO) -> String:
 			bd = d
 			best = part
 	return best
+
+static func _bone_at(sk: Skeleton3D, i: int, rag: PedRagdoll) -> Vector3:
+	if rag != null:
+		var x := rag.bone_point(i)
+		if x != Vector3.INF:
+			return x
+	return sk.global_transform * sk.get_bone_global_pose(i).origin
 
 static func is_limb(part: String) -> bool:
 	return part in LEGS or part in ARMS
@@ -421,15 +438,42 @@ func survived(ped: Node3D, part: String, h: float) -> bool:
 		pop._scenario_used.erase(p.scenario_index)
 		p.scenario_index = -1
 	p.detach_prop()
-	p.state = PedReactions.REACT
+	# (round 3: one the ragdoll has stays its until the hand-back (RagdollPool.hand_back -> writhe_on). Before, REACT here gave
+	# a falling body back to its flight, its beat, the population: it was moved, shot from the floor, had its capsule back)
+	var held := ShotTuning.on and RagdollPool.holds(p)
+	if not held:
+		p.state = PedReactions.REACT
+	if ShotTuning.on and PedReactions.exists():
+		PedReactions.of(self).active.erase(p)   # (no flight any more: it got up and ran on, writhing)
 	var f: Dictionary = fighters.get(p, {})
-	if f.get("gun") is Node3D and is_instance_valid(f["gun"]):
+	if is_instance_valid(f.get("gun")) and f["gun"] is Node3D:
 		(f["gun"] as Node3D).get_parent().queue_free()
 	var v: String = ["variation_a", "variation_b", "variation_c", "variation_d"][rng.randi() % 4]
+	# (Jolt round 2) a stagger's ragdoll still running: it loses its balance and, once down, blends into the writhe's
+	# loop (PedRagdoll.fall_into); before, the standing to_writhe clip took the crouched body back up first
+	var rag := p.get_node_or_null("PedRagdoll") as PedRagdoll
+	if rag != null and rag.fall_into("combat@damage@writhe", "writhe_loop"):
+		fighters[p] = {"mode": Mode.WRITHE, "t": 0.0, "phase": "loop"}
+		p.set_meta("qc_prone", true)
+		stats["writhes"] += 1
+		return true
+	stats["writhes"] += 1
+	if held:
+		fighters[p] = {"mode": Mode.WRITHE, "t": 0.0, "phase": "held", "to": v}   # (getting up just now: writhe_on)
+		return true
 	CombatClips.play(p, "combat@damage@injured_pistol@to_writhe", v, 0.1, true)
 	fighters[p] = {"mode": Mode.WRITHE, "t": 0.0, "phase": "to"}
-	stats["writhes"] += 1
 	return true
+
+## (round 3) The ragdoll gives a writhing one back: it lies in the writhe's loop already (PedRagdoll.fall_into), or it goes down
+## into it from its feet now.
+func writhe_on(p: AmbientPed) -> void:
+	var f: Dictionary = fighters.get(p, {})
+	if str(f.get("phase", "")) == "held":
+		CombatClips.play(p, "combat@damage@injured_pistol@to_writhe", str(f.get("to", "variation_a")), 0.1, true)
+		f["phase"] = "to"
+	elif not "writhe_loop" in p.clip:
+		CombatClips.play(p, "combat@damage@writhe", "writhe_loop", 0.3)
 
 ## A writhing ped killed: the death-from-writhe clip, held at its end (instead of the plain fall).
 func die_writhing(ped: Node3D) -> bool:
@@ -441,6 +485,13 @@ func die_writhing(ped: Node3D) -> bool:
 	if pop != null:
 		pop.peds.erase(p)
 	p.set_collider(false)
+	# (Jolt round 2) still a ragdoll (falling into the writhe): it dies as one and lies where it falls
+	var rag := p.get_node_or_null("PedRagdoll") as PedRagdoll
+	if rag != null and rag.is_live() and not rag.dead and not PedRagdoll.old_hits():
+		rag.die()
+		fighters.erase(p)
+		RagdollPool.of(p)._linger(p)
+		return true
 	CombatClips.play(p, "combat@death@from_writhe", ["death_a", "death_b", "death_c"][rng.randi() % 3], 0.15, true)
 	fighters[p] = {"mode": Mode.DYING, "t": 0.0}
 	return true
@@ -488,7 +539,8 @@ func _process_body(delta: float) -> void:
 					fighters.erase(p)
 				elif target == null or p.global_position.distance_to(target.global_position) > LOSE_M \
 						or (pw.health != null and pw.health.dead):
-					_give_up(p)
+					if not ShotTuning.on or not RagdollPool.holds(p):
+						_give_up(p)
 				else:
 					if f.has("gun_due"):
 						_arm_late(p, f)
@@ -505,7 +557,7 @@ func _give_up(p: AmbientPed) -> void:
 ## A fighter struck in melee: the hit reaction clip plays out before it carries on (writhing peds take none).
 func stagger(p: AmbientPed, clip_set: String, clip: String) -> void:
 	var f: Dictionary = fighters.get(p, {})
-	if f.is_empty() or int(f["mode"]) > Mode.GUN:
+	if f.is_empty() or int(f["mode"]) > Mode.GUN or ShotTuning.on and RagdollPool.holds(p):
 		return
 	if CombatClips.play(p, clip_set, clip, 0.08, true):
 		f["stun"] = p.clip_length()
@@ -573,6 +625,8 @@ func _ground(p: AmbientPed, target: Node3D, f: Dictionary, moved: bool, delta: f
 	_probe("ped_combat.ground", tg)
 
 func _fight(p: AmbientPed, f: Dictionary, target: Node3D, pw: PlayerWeapons, delta: float) -> void:
+	if ShotTuning.on and RagdollPool.holds(p):
+		return   # (shot reactions 12-24: its body is a ragdoll's until it is steady, RagdollPool.shot)
 	if float(f.get("stun", 0.0)) > 0.0:
 		f["stun"] = float(f["stun"]) - delta
 		_ground(p, target, f, false, delta)

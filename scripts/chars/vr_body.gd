@@ -92,8 +92,10 @@ func set_hands_only(on: bool) -> void:
 		return
 	var meshes: Array = avatar.component_meshes.values() + _script_meshes
 	for m in meshes:
+		if not is_instance_valid(m):
+			continue
 		var mi := m as MeshInstance3D
-		if not is_instance_valid(mi) or (String(mi.name).get_slice("_", 0) in PedAvatar.FIRST_PERSON_HIDDEN):
+		if mi == null or (String(mi.name).get_slice("_", 0) in PedAvatar.FIRST_PERSON_HIDDEN):
 			continue
 		if not mi.has_meta(&"qc_full_mesh"):
 			mi.set_meta(&"qc_full_mesh", mi.mesh)

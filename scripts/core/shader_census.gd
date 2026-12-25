@@ -169,7 +169,7 @@ func _add_any(v: Variant, seen: Dictionary) -> void:
 		for x in v:
 			_add_any(x, seen)
 		return
-	if not v is Object or not is_instance_valid(v):
+	if not is_instance_valid(v) or not v is Object:
 		return
 	if seen.has(v):
 		return

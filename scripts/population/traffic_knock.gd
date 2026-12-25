@@ -19,6 +19,11 @@ const LOOK_S := 0.25
 const MARGIN := 0.3
 const KNOCK_DV := 2.5
 const RIDER_MASS := 80.0
+## (Jolt round 2, INFERRED: the game's rider-off is code) a thrown rider clears its bike: the bike's velocity, the hit's
+## velocity change again on top (the rider is struck too, and keeps going where the bike is stopped by its own fall) and a
+## lift; its ragdoll ignores the bike for RIDER_CLEAR_S. QC_OLD_RAGDOLL_HITS=1: the bike's velocity and 0.2 dv lift only.
+const RIDER_CLEAR_S := 0.5
+const RIDER_LIFT := 0.3
 ## QC_TRAFFIC_KNOCK=0: the old frozen bodies (A/B, the before numbers)
 static func on() -> bool:
 	return OS.get_environment("QC_TRAFFIC_KNOCK") != "0"
@@ -100,6 +105,9 @@ static func throw_rider(peds: PedPopulation, p: AmbientPed, car: GtaVehicle, dv:
 	p.process_mode = Node.PROCESS_MODE_INHERIT
 	var vel := car.linear_velocity
 	var hit_vel := vel + Vector3.UP * (0.2 * dv)
+	if not PedRagdoll.old_hits():
+		var hd := Vector3(vel.x, 0.0, vel.z)
+		hit_vel = vel + (hd.normalized() * dv if hd.length_squared() > 0.01 else Vector3.ZERO) + Vector3.UP * (RIDER_LIFT * dv)
 	var dmg := PedImpacts.DAMAGE_K * dv * dv
 	if p.get_meta("qc_invincible", false):
 		dmg = 0.0
@@ -111,14 +119,19 @@ static func throw_rider(peds: PedPopulation, p: AmbientPed, car: GtaVehicle, dv:
 	if RagdollPool.wants(p):
 		if killed:
 			if RagdollPool.of(peds).kill(p, vel, hit_vel, at, top):
+				_clear_bike(p, car)
 				return "killed"
 		else:
-			p.state = PedImpacts.KNOCKED
+			if ShotTuning.on:
+				RagdollPool._hold(p, car.global_position, false)
+			else:
+				p.state = PedImpacts.KNOCKED
 			var from := car.global_position
 			var r := RagdollPool.of(peds).knock(p, PedImpacts.STAGGER_DICT, PedImpacts.stagger_clip_for(p, hit_vel),
 				vel, hit_vel, at, top, 0.0, func(ped: AmbientPed, alive: bool) -> void:
 					_walk_away(ped, alive, from))
 			if r != null:
+				r.ignore_for(car, RIDER_CLEAR_S)
 				return "thrown"
 	if killed:
 		CombatDeath.kill(p, vel, "", "", true)
@@ -128,8 +141,22 @@ static func throw_rider(peds: PedPopulation, p: AmbientPed, car: GtaVehicle, dv:
 	_walk_away(p, true, car.global_position)
 	return "stood"
 
+## (a death's ragdoll may start a physics step later: RagdollPool builds one a step)
+static func _clear_bike(p: AmbientPed, car: GtaVehicle) -> void:
+	var r := p.get_node_or_null("PedRagdoll") as PedRagdoll
+	if r != null:
+		r.ignore_for(car, RIDER_CLEAR_S)
+		return
+	await p.get_tree().physics_frame
+	if is_instance_valid(p) and is_instance_valid(car):
+		r = p.get_node_or_null("PedRagdoll") as PedRagdoll
+		if r != null:
+			r.ignore_for(car, RIDER_CLEAR_S)
+
 static func _walk_away(ped: AmbientPed, alive: bool, from: Vector3) -> void:
 	if not alive or ped == null or not is_instance_valid(ped) or ped.get_meta("qc_dead", false):
+		return
+	if ShotTuning.on and RagdollPool.holds(ped) and RagdollPool.hand_back(ped):
 		return
 	var away := ped.global_position - from
 	away.y = 0.0

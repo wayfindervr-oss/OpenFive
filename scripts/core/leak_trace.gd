@@ -230,7 +230,7 @@ static func connection_counts(tree: SceneTree, more: Array = []) -> Dictionary:
 	var out := {}
 	var objs: Array = [["tree", tree], ["root", tree.root]]
 	for n in more:
-		if n is Node and is_instance_valid(n):
+		if is_instance_valid(n) and n is Node:
 			objs.append([String((n as Node).name), n])
 	for o in objs:
 		var ob: Object = o[1]

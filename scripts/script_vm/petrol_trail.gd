@@ -253,7 +253,7 @@ static func _free_visual(d: Array) -> void:
 	_stop_fx(int(d[4]))
 	d[4] = 0
 	var n = d[5]
-	if n is Decal and is_instance_valid(n):
+	if is_instance_valid(n) and n is Decal:
 		(n as Decal).visible = false
 		_pool.append(n)
 	d[5] = null

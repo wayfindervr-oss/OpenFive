@@ -179,6 +179,8 @@ static func startup_warm(arsenal: Array) -> void:
 	# stability round 7: the death / writhe / officer clip dictionaries on a worker (the first kill loaded them
 	# inside the shot's frame)
 	CombatClips.warm()
+	ScriptCombat._shot_cls()   # (the mission characters' shot rules and body: not compiled in the first shot's frame)
+	CombatDeath.Motion.warm()   # (round 3: and the ways the dying clips go, their other export)
 	# combat round 6: the ped reactions' document and cower clips on a worker (the first gun aimed at a ped loaded
 	# them in the frame: 8 s on the headset)
 	PedReactions.warm()

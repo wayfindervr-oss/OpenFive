@@ -106,8 +106,9 @@ static func ray(space: PhysicsDirectSpaceState3D, q: PhysicsRayQueryParameters3D
 ## A bullet's (or a blast's) damage to the glass it passed: each breakable pane's owner is told (glass_hit).
 static func damage_passed(passed: Array, damage: float, dir: Vector3, explosion := false) -> void:
 	for g in passed:
-		var cs := (g as Dictionary).get("shape") as CollisionShape3D
-		if cs == null or not is_instance_valid(cs) or str(cs.get_meta(META, "")) != "pane":
+		var gs: Variant = (g as Dictionary).get("shape")
+		var cs := (gs if is_instance_valid(gs) else null) as CollisionShape3D
+		if cs == null or str(cs.get_meta(META, "")) != "pane":
 			continue
 		var cb: Variant = cs.get_meta(OWNER_META, null)
 		if cb is Callable and (cb as Callable).is_valid():

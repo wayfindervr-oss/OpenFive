@@ -468,7 +468,7 @@ func _pose(delta: float) -> void:
 	for id in actors:
 		var a: Dictionary = actors[id]
 		var an = a.get("node")
-		if (bool(a.get("created", false)) or bool(a.get("player", false))) and an is Node3D and is_instance_valid(an):
+		if (bool(a.get("created", false)) or bool(a.get("player", false))) and is_instance_valid(an) and an is Node3D:
 			(an as Node3D).visible = anim_active(id, t)
 	var cam_id := -1
 	for id in clips:
@@ -512,7 +512,7 @@ func _cull_crowd(cam: Transform3D, fov: float) -> void:
 		if not _is_extra(id):
 			continue
 		var n = actors[id].get("node")
-		if not (n is Node3D) or not is_instance_valid(n) or not (n as Node3D).visible:
+		if not is_instance_valid(n) or not (n is Node3D) or not (n as Node3D).visible:
 			continue
 		var p := inv * ((n as Node3D).global_position + Vector3(0.0, 1.0, 0.0) if (n as Node3D).is_inside_tree() else (n as Node3D).position)
 		var d := -p.z

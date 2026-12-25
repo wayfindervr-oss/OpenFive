@@ -641,7 +641,7 @@ func _mesh_depth(seat: Vector3, down: Vector3) -> float:
 		return float(_depth_cache[key])
 	var comps: Array = []
 	for e in held.get("_attached").values():
-		if e[1] is Node3D and is_instance_valid(e[1]):
+		if is_instance_valid(e[1]) and e[1] is Node3D:
 			comps.append(e[1])
 	var inv := held.model.global_transform.affine_inverse()
 	var reach := _mag_len() + 0.02
@@ -1193,7 +1193,7 @@ func _process(delta: float) -> void:
 		return
 	for i in range(_drops.size() - 1, -1, -1):
 		var d: Dictionary = _drops[i]
-		var n := d["node"] as Node3D
+		var n: Node3D = d["node"] if is_instance_valid(d["node"]) else null
 		d["age"] = float(d["age"]) + delta
 		if not is_instance_valid(n) or float(d["age"]) > DROP_LIFE_S:
 			if is_instance_valid(n):

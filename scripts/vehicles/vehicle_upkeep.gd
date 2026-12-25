@@ -45,7 +45,7 @@ func _find_ground() -> void:
 		return
 	var w: Variant = driver.world
 	var sm: Variant = w.get("streamer") if w != null and is_instance_valid(w) and "streamer" in w else null
-	if sm is Object and is_instance_valid(sm) and (sm as Object).has_method("collision_ready_at"):
+	if is_instance_valid(sm) and sm is Object and (sm as Object).has_method("collision_ready_at"):
 		GtaVehicle.ground_ready = Callable(sm, "collision_ready_at")
 
 func _exit_tree() -> void:

@@ -191,6 +191,13 @@ func _crash(m: String, om: String, target: String, v: float, at: Vector3) -> Dic
 		var bone := "seat_f" if other.model.bone_index("seat_f") >= 0 else "seat_dside_f"
 		var hips := rider.skeleton.find_bone("SKEL_Pelvis") if rider.skeleton != null else -1
 		var rp := rider.skeleton.global_transform * rider.skeleton.get_bone_global_pose(hips).origin if hips >= 0 else rider.global_position
+		# (Jolt round 2) a live ragdoll: its pelvis body (the skeleton's pose read outside the simulator's write is the
+		# animation's, where the ped was when it came off: 0.9 m from the seat under Jolt, whose ragdoll was still live)
+		var pr := rider.get_node_or_null("PedRagdoll")
+		if pr != null and pr.has_method("body_point"):
+			var bp: Vector3 = pr.call("body_point", "SKEL_Pelvis")
+			if bp != Vector3.INF:
+				rp = bp
 		rider_dist = rp.distance_to(other.global_transform * other.model.bone_position(bone))
 	var r := {"body": car.body_health, "engine": car.engine_health, "dv": dv, "model": om, "moved": other.global_position.distance_to(p0),
 		"ospeed": ospeed, "roll": roll, "obody": other.body_health, "oengine": other.engine_health, "woken": woken, "rider": rider_how, "rider_dist": rider_dist}

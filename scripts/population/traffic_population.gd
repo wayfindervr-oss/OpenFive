@@ -1942,7 +1942,7 @@ func _free_step() -> void:
 		if GtaVehicleModel._parts_tasks.has(m):
 			# a parts job nobody will take (the model went while it ran): its scene copy freed when done
 			var r: Variant = GtaVehicleModel.take_parts(m).get("root")
-			if r is Node and is_instance_valid(r) and (r as Node).get_parent() == null:
+			if is_instance_valid(r) and r is Node and (r as Node).get_parent() == null:
 				RenderFree.free_node(r)   # stability round 21: built on a worker, its materials may still be queued
 
 ## `th` (main-thread round 10): the pass's search on the traffic's thread after the cars' step (_spawn_run): the view
@@ -8471,6 +8471,6 @@ func _exit_tree() -> void:
 	GtaVehicle.wait_log_tasks()   # (vehicle build round: the staged cars' summary lines, printed on workers)
 	for m in _parts_wait:
 		var r: Variant = (_parts_wait[m] as Dictionary).get("root")
-		if r is Node and is_instance_valid(r) and (r as Node).get_parent() == null:
+		if is_instance_valid(r) and r is Node and (r as Node).get_parent() == null:
 			RenderFree.free_node(r)
 	_parts_wait.clear()

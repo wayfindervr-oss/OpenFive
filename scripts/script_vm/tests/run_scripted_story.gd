@@ -38,7 +38,9 @@ func _init() -> void:
 	if plan == "prologue1" and _arg("wheel-axis", "") == "":
 		pass
 	var frames := int(_arg("frames", "20000"))
-	host = ScriptHost.new(true, _arg("script-dir", ScriptHost.SCRIPT_DIR))
+	_live = _arg("live", "") != ""
+	_live_from = _arg("live-from", "")
+	host = (LiveHost if _live or _live_from != "" else ScriptHost).new(true, _arg("script-dir", ScriptHost.SCRIPT_DIR))
 	# --load=<slot> [--save-dir=res://build/saves]: boot from one of our saves (SaveGame, as main.gd does) instead of a
 	# new game; --chain-done=<mission>[,...] marks the chain's missions the save has passed (round 13: start from
 	# family1's autosave instead of replaying 117,000 frames)
@@ -269,13 +271,125 @@ func _init() -> void:
 			ranges.append(int(r.get_slice("-", 0)))
 			ranges.append(int(r.get_slice("-", 1)) if r.contains("-") else int(r) + 1)
 		host.vm.set_global_watch(ranges)
+	if _live:
+		_play.call_deferred(plan, frames)
+	else:
+		_play(plan, frames)
+
+## --live=1 (shot reactions for missions 12-24, TEST ONLY; --plan=chain): the plan runs in the engine's main loop, one
+## host frame a process frame (run with --fixed-fps 30), the script peds in the tree and built, so what physics does to
+## them is in the run. Without it the whole plan runs before the first frame and no ped is ever in the tree. Vehicles stay
+## logical as they are then (there is no world to stand on); a ped whose body reacts gets a floor of its own at its feet.
+## --live-from=<mission>:<stage>: as without it up to that stage, live from there on (armenian2 loses Lamar on the way to
+## the lockups when all of it is live, with or without bodies: "Lamar was abandoned").
+var _live := false
+var _live_from := ""
+
+## From here on in the main loop: what the scripts made so far goes into the tree.
+func _go_live(f: int) -> void:
+	_live = true
+	_live_from = ""
+	for i in 3:
+		await process_frame
+	host.set_process(false)   # (a node's _process is switched on as it enters the tree: _step runs the host)
+	load("res://scripts/script_vm/script_shot.gd").set("any_floor", true)
+	var n := 0
+	for h in host.entity_handles():
+		var e: Node3D = host.entity(h)
+		if e != null and h != host.player_handle() and e.get_parent() == null:
+			get_root().add_child(e)
+			n += 1
+	out.store_line("f %d live from here: %d entities into the tree" % [f, n])
+
+class LiveHost extends ScriptHost:
+	func create_vehicle(model_hash: int, at: Vector3, heading: float) -> int:
+		var nm: String = _vehicle_models.get(model_hash & 0xFFFFFFFF, "")
+		if not (_asked_before(model_hash) if nm != "" else model_loaded(model_hash)):
+			return 0
+		var n := Node3D.new()
+		n.name = "ScriptVehicle_%08X" % (model_hash & 0xFFFFFFFF)
+		n.position = at
+		n.rotation.y = deg_to_rad(heading)
+		if is_inside_tree():
+			get_parent().add_child(n)
+		return register_entity(n, "vehicle", model_hash)
+
+var _slabs := {}          ## ped handle -> its floor
+var _bodies := {}         ## ped handle -> [frame, dead then]
+var _bodies_most := 0
+var _dead_seen := {}      ## ped handle -> why its death has no body ("": it has one)
+var _was := {}            ## ped handle -> script_shot.gd's refusal while it lived (a lethal round's, the frame before)
+
+var _bodies_n := 0
+var _bodies_clip := 0
+
+## (a body that is no StaticBody3D: PedGround passes through it, so nobody else is stood on it)
+func _slab() -> RigidBody3D:
+	var b := RigidBody3D.new()
+	b.freeze = true
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(8.0, 0.5, 8.0)
+	cs.shape = box
+	b.add_child(cs)
+	get_root().add_child(b)
+	return b
+
+func _live_tick(f: int) -> void:
+	var n := 0
+	var rules: GDScript = load("res://scripts/script_vm/script_shot.gd")
+	for h in host.active_handles():
+		var st: Dictionary = host._state.get(h, {})
+		if host.is_ped(h) and h != host.player_handle() and host.entity(h) != null and not _dead_seen.has(h):
+			if not host.combat.is_dead(h):
+				_was[h] = rules.call("refusal", host, h, st, true)
+			else:
+				_dead_seen[h] = "" if st.has("body") else str(_was.get(h, "never seen alive")) + "; by %s" % str(st.get("death", {}))
+				out.store_line("f %d death of %d (%s): %s" % [f, h, host.model_name(host.entity_model(h)), "a body" if st.has("body") else "the clip: " + str(_dead_seen[h])])
+		if not st.has("body"):
+			# (who fights stands on a floor of its own before the shot: whether it dies by the clip asks for open ground)
+			if st.has("combat") and int(st.get("vehicle", 0)) == 0 and host.entity(h) is ScriptPed and not host.combat.is_dead(h) and not _bodies.has(h):
+				if not _slabs.has(h):
+					_slabs[h] = _slab()
+				(_slabs[h] as Node3D).global_position = NativesWorld.gpos(host.entity(h)) - Vector3(0.0, 0.25, 0.0)
+			elif _slabs.has(h) and not _bodies.has(h):
+				(_slabs[h] as Node).queue_free()
+				_slabs.erase(h)
+			if _slabs.has(h) and _bodies.has(h):
+				var done: Array = _bodies[h]
+				out.store_line("f %d body of %d (%s) let go after %d frames, dead %s, at %s" % [f, h, host.model_name(host.entity_model(h)), f - int(done[0]), host.combat.is_dead(h), str(_gta_of(h))])
+				(_slabs[h] as Node).queue_free()
+				_slabs.erase(h)
+				_bodies.erase(h)
+			continue
+		n += 1
+		if not _bodies.has(h) and host.entity(h) != null:
+			if not _slabs.has(h):
+				_slabs[h] = _slab()
+				(_slabs[h] as Node3D).global_position = NativesWorld.gpos(host.entity(h)) - Vector3(0.0, 0.25, 0.0)
+			_bodies[h] = [f, host.combat.is_dead(h)]
+			var clip: bool = host.entity(h).has_node("ShotBody/DeathDriver")
+			_bodies_n += 1
+			_bodies_clip += 1 if clip else 0
+			out.store_line("f %d body of %d (%s) reacts, dead %s, %s, at %s" % [f, h, host.model_name(host.entity_model(h)), host.combat.is_dead(h),
+				"by the clip" if clip else "by its bodies", str(_gta_of(h))])
+	for h in _slabs.keys():
+		if not host._state.has(h):
+			out.store_line("f %d body of %d: the ped is deleted" % [f, h])
+			(_slabs[h] as Node).queue_free()
+			_slabs.erase(h)
+	_bodies_most = maxi(_bodies_most, n)
+
+func _play(plan: String, frames: int) -> void:
+	if _live:
+		await _go_live(0)
 	match plan:
 		"prologue1":
 			_plan_prologue1(frames)
 		"armenian1":
 			_plan_armenian1(frames)
 		"chain":
-			_plan_chain(frames)
+			await _plan_chain(frames)
 		_:
 			_plan_armenian2(frames)
 	# --save-at-end=<slot> (round 28, TEST ONLY): a manual save of the state the run ends in (the phone's quick save a
@@ -283,6 +397,9 @@ func _init() -> void:
 	if _arg("save-at-end", "") != "":
 		var se: Error = SaveGame.save(host, _arg("save-at-end", ""), "manual")
 		out.store_line("save-at-end %s: %s" % [_arg("save-at-end", ""), error_string(se)])
+	if _live:
+		out.store_line("bodies: %d reactions (%d by the dying clip), at most %d at once, kills %d, deaths seen %d of them bodies %d" % [_bodies_n, _bodies_clip, _bodies_most,
+			host.combat.stats.kills, _dead_seen.size(), _dead_seen.values().count("")])
 	_timetable_summary()
 	out.store_line("player stats %s" % str(host.player_stats()))
 	out.store_line("player weapons %s" % str(host.entity_state(host.player_handle()).get("weapons", {})))
@@ -314,6 +431,7 @@ func _init() -> void:
 		out.store_line(verdict)
 		print(verdict)
 	out.flush()
+	FrameProbe.stop_pipe_sampler()   # (12-25: the game's own closing does; a thread left behind crashed right after the verdict)
 	quit(1 if verdict.begins_with("RESULT FAIL") else 0)
 
 ## The run's verdict on its target mission (--upto for the chain, else the plan's own mission): "RESULT PASS <mission>"
@@ -887,6 +1005,11 @@ func _plan_chain(frames: int) -> void:
 				break
 		_board_tick(f)   # round 28: the heist planning board, when its prompts are up
 		_step(f, watch)
+		if _live_from != "" and _stage(_live_from.get_slice(":", 0), _chain_static(_live_from.get_slice(":", 0))) >= int(_live_from.get_slice(":", 1)):
+			await _go_live(f)
+		if _live:
+			_live_tick(f)
+			await process_frame
 		for m in CHAIN:
 			_track_stage(f, m[0], m[1])
 		if not _ended.has("prologue1"):
@@ -1022,6 +1145,9 @@ func _plan_chain(frames: int) -> void:
 					if ring:
 						out.store_line("f %d phone up: select" % (f + 1 + g))
 				_step(f + 1 + g, watch)
+				if _live:
+					_live_tick(f + 1 + g)
+					await process_frame
 				if _arg("code-trace", "") != "":
 					_code_trace(f + 1 + g)
 				_watch_dump()

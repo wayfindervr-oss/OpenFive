@@ -593,7 +593,7 @@ func _gather_pushers() -> Array:
 		var arr: Variant = (pp as Object).get("peds") if pp is Object else null
 		if arr is Array:
 			for p in arr:
-				if p is Node3D and is_instance_valid(p) and (p as Node3D).is_inside_tree() and (p as Node3D).visible:
+				if is_instance_valid(p) and p is Node3D and (p as Node3D).is_inside_tree() and (p as Node3D).visible:
 					var pos: Vector3 = (p as Node3D).global_position
 					if pos.distance_to(cam) <= PED_REACH:
 						out.append([pos, PED_R, "ped", {}])

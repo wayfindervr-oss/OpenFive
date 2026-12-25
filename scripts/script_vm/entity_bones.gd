@@ -103,6 +103,9 @@ static func bone_world(host, h: int, idx: int) -> Transform3D:
 		var si := sk.find_bone(String(bs[idx].name))
 		if si < 0:
 			return root_frame(host, h)
+		var body: Variant = host.entity_state(h).get("body")
+		if body != null and h != host.player_handle():
+			return body.bone_frame(si)   # (the physics has it: where the bone is drawn)
 		var base: Transform3D = sk.global_transform if sk.is_inside_tree() else NativesWorld.gxform(n)
 		return base * sk.get_bone_global_pose(si)
 	match frame_mode:
@@ -163,7 +166,7 @@ static func _vehicle_skeleton(host, h: int) -> Skeleton3D:
 	if m == null or not is_instance_valid(m):
 		return null
 	var sk = m.get("skeleton")
-	return sk if sk is Skeleton3D and is_instance_valid(sk) else null
+	return sk if is_instance_valid(sk) and sk is Skeleton3D else null
 
 static func _ped_skeleton(host, h: int) -> Skeleton3D:
 	var n: Node3D = host.entity(h)

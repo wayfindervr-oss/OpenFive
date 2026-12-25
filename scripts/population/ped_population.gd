@@ -1094,7 +1094,7 @@ func _free_step() -> void:
 	if _pool.has(d):
 		return   # pooled again meanwhile
 	for p in get_children():
-		if p is AmbientPed and is_instance_valid(p) and (p as AmbientPed).outfit_dir == d:
+		if is_instance_valid(p) and p is AmbientPed and (p as AmbientPed).outfit_dir == d:
 			return   # a ped of the outfit still out (a corpse, a driver): the template stays
 	if _stage_has(d):
 		_evict_dirs.append(d)   # (a staged build is copying the template: later)
@@ -1120,6 +1120,15 @@ func _release(p: AmbientPed) -> void:
 		p.scenario_index = -1
 	p.set_collider(false)
 	p.visible = false
+	if ShotTuning.on:
+		# (round 3: nothing of a ragdoll, a flight, a writhe or a wound goes into the pool with it: the next one of this outfit
+		# bled to death on the street from the last one's writhe)
+		RagdollPool.forget(p)
+		if PedCombat._instance != null and is_instance_valid(PedCombat._instance):
+			PedCombat._instance.fighters.erase(p)
+		for k in ["qc_prone", "qc_health"]:
+			if p.has_meta(k):
+				p.remove_meta(k)
 	# a pooled ped does nothing (its skeleton modifiers would still run)
 	p.process_mode = Node.PROCESS_MODE_DISABLED
 	if not _pool.has(p.outfit_dir):
