@@ -25,6 +25,8 @@ that takes most of a day.
 * **How people react to being shot is close to the game, not the same.** They stagger, hold the wound, limp, fall and get
   up depending on the gun and where they are hit, but feet slide in some falls and people knocked down by a car sink a
   little into the ground.
+* **A pistol only puts someone down when it kills them.** That's on purpose. In the game a pistol sometimes knocks
+  people over and they get up again.
 * **Someone who gets up after being shot runs away.** In the game they don't always.
 * **Explosions and punches don't throw mission characters.** They hurt or kill them on the spot. Your bullets do move
   mission characters, except in vehicles and during some scripted scenes.
@@ -42,6 +44,10 @@ that takes most of a day.
 * **Now and then a whole session runs slower.** In 2 of our last 16 test starts the graphics took about a third longer from
   the start (60 fps where the others had 70). The cause isn't known. If it feels slow from the beginning, close the app
   and start it again.
+* **Application SpaceWarp is experimental.** It's off by default (Advanced Graphics). With it on, the game renders every
+  second picture (36 a second) and the headset fills in the others. Glass, smoke, water and the edges of fast things can
+  shimmer, and the first time you switch it on the picture may pause for a moment. Frame Pacing has no effect while it's on.
+* **Sun shadows are off at the Normal preset.** Turning them on costs about 8 frames a second while driving.
 * **Short freezes remain.** Now and then a frame takes 0.1 to 0.2 seconds, for example when the first police car arrives
   or when a random event starts nearby. Starting the story still has pauses of 0.4 to 1 second in and just after its
   first scene.
@@ -62,8 +68,8 @@ that takes most of a day.
   check and app steps on a bare Windows (Windows Sandbox). If a step fails on your PC, run the wizard again: it
   continues from that step.
 * **The engine comes prebuilt.** The wizard downloads our Godot build from this repository's releases and checks its
-  SHA-256. `-FromSource` builds it with our patches instead; that needs the Visual Studio 2022 Build Tools and the
-  Android NDK, and adds 1 to 2 hours.
+  SHA-256. The patches and the build script are in `tools/godot_patches`, but the wizard can't build the engine from
+  source yet.
 * **The Python packages are fixed by version, not by hash.** Every other download is checked against a recorded
   SHA-256 before it is used.
 * **Long and large.** Plan for about 550 GB of free disk and 12 to 16 hours on a fast PC. Most steps can resume, but

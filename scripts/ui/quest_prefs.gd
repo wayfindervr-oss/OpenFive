@@ -256,6 +256,8 @@ func arg_value(prefix: String, default := "") -> String:
 
 ## The value a row shows: the stored choice, else what the engine runs with now.
 func get_value(pref: String, default := 0) -> int:
+	if pref == PREF_SPACEWARP and not SpaceWarp.offered():
+		return 0   # (no row then: a stored On must not show the preset as Custom)
 	if values.has(pref):
 		return int(values[pref])
 	return engine_default(pref, default)

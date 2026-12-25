@@ -1804,6 +1804,9 @@ func _officer(u: Unit, o: AmbientPed, delta: float) -> void:
 		if PedCombat.exists() and PedCombat.of(self).is_writhing(o):
 			o.advance(delta)   # (round 3: down for good, PedCombat has him; before he sprang up into his aim and fired on)
 			return
+		if Time.get_ticks_msec() < int(o.get_meta("shot_until_ms", 0)):
+			o.advance(delta)   # (hit from afar: PedReactions.shot_clip)
+			return
 	var target := player.global_position if wanted.seen else wanted.last_seen
 	var to := target - o.global_position
 	to.y = 0.0
@@ -1855,8 +1858,11 @@ func _officer(u: Unit, o: AmbientPed, delta: float) -> void:
 			if not PoliceArrival.OLD_PATH:
 				want = _steer(u, o, want, delta)
 			o.rotation.y = lerp_angle(o.rotation.y, atan2(-want.x, -want.z), clampf(delta * 8.0, 0.0, 1.0))
-		var speed := o.speed_of("loco:%s/run" % o.movement_dict)
-		o.play("loco", "", "run", NORMAL_BLEND)
+		# (12-25: badly hurt, or shot in the leg, he limps as everybody does)
+		var hurt := ShotTuning.on and PedCombat.exists() and PedCombat.injured_move(o, true)
+		var speed := PedCombat.injured_speed(true) if hurt else o.speed_of("loco:%s/run" % o.movement_dict)
+		if not hurt:
+			o.play("loco", "", "run", NORMAL_BLEND)
 		v = speed if speed > 1.0 else 3.5
 	elif st == "strafe":
 		if not _firing(o) and not _play_upper(o, "aim", pitch, "walk", NORMAL_BLEND):
@@ -2138,8 +2144,9 @@ func _remove(u: Unit) -> void:
 				RagdollPool.forget(o)
 				if PedCombat.exists():
 					PedCombat.of(self).fighters.erase(o)   # (he bled to death in the pool, or on his next beat)
-				if o.has_meta("qc_prone"):
-					o.remove_meta("qc_prone")
+				for k: String in ["qc_prone", "qc_leg_shot", "shot_until_ms"]:
+					if o.has_meta(k):
+						o.remove_meta(k)
 			if not _pool.has(o.model):
 				_pool[o.model] = []
 			_pool[o.model].append(o)

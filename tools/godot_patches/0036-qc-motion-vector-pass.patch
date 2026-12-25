@@ -1,0 +1,151 @@
+QuestCity patch 0036 (12-25): the motion-vector pass for Application SpaceWarp, right in both eyes (Mobile renderer).
+
+Stock Godot 4.7.2 draws the motion-vector pass (XR_FB_space_warp / XR_EXT_frame_synthesis) after the shadow passes and binds
+the newest scene uniform buffer: the last shadow camera's. That buffer has one view and no previous frame. The left eye got
+the world as the sun sees it with 0 / 0 vectors, the right eye nothing: black patches in the left lens (user reports 10-24,
+10-31; the same in godot_openxr_vendors issue 370). Now the eyes' scene buffer is uploaded again before the pass. With it:
+ * a cut-out (alpha scissor / hash) writes its vector: it was blended by an alpha of 0, so it kept what was behind it;
+ * what the alpha pass draws with depth (alpha to coverage: people's hair and merged bodies) is in the pass;
+ * an instance that was not drawn the frame before has no motion (it had the one from the map's origin or its last place);
+ * one pipeline a material whatever lights it.
+Nothing changes while no runtime asks for motion vectors. The mark: rendering/rendering_device/vulkan/qc_mv_pass.
+MIT, as Godot; made against qc29's tree (0003 .. 0035).
+
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+index 3de2d5a..2e275f0 100644
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ -1273,10 +1273,24 @@ void RenderForwardMobile::_render_scene(RenderDataRD *p_render_data, const Color
+ 
+ 				RD::get_singleton()->draw_command_begin_label("Render Motion Vectors");
+ 
++				// QuestCity patch 0036: the shadow passes above have each uploaded a scene buffer of their own, and a render
++				// pass uniform set takes the last one. Without this the pass drew with the last shadow's camera: its one view
++				// in the left eye, with vectors divided by a zero w, and nothing in the right (black patches in the left lens).
++				_update_render_base_uniform_set();
++				_setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, false);
++
+ 				RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, RID(), samplers);
+ 				RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, PASS_MODE_MOTION_VECTORS, rp_uniform_set, base_specialization);
+ 				_render_list_with_draw_list(&render_list_params, mv_fb, RD::DRAW_CLEAR_ALL, mv_pass_clear);
+ 
++				// QuestCity patch 0036: what the alpha pass draws with depth (alpha to coverage, a depth prepass) moves too. The
++				// others of the list have no depth of their own and are skipped (_render_list_template).
++				if (render_list[RENDER_LIST_ALPHA].elements.size() > 0) {
++					rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_ALPHA, nullptr, RID(), samplers);
++					RenderListParameters alpha_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_MOTION_VECTORS, rp_uniform_set, base_specialization);
++					_render_list_with_draw_list(&alpha_params, mv_fb, RD::DRAW_DEFAULT_ALL);
++				}
++
+ 				RD::get_singleton()->draw_command_end_label();
+ 			}
+ 		}
+@@ -2388,6 +2402,15 @@ void RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, uint
+ 			inst->prev_transform_dirty = false;
+ 		}
+ 
++		if (p_render_list != RENDER_LIST_SECONDARY && inst->qc_drawn_frame != frame) {
++			// QuestCity patch 0036: what was not drawn the frame before (new, from a pool, another LOD, back in view) has not
++			// moved: it had the vector from where it was last, or from the map's origin.
++			if (frame - inst->qc_drawn_frame > 1) {
++				inst->prev_transform = inst->transform;
++			}
++			inst->qc_drawn_frame = frame;
++		}
++
+ 		if (inst->store_transform_cache) {
+ 			RendererRD::MaterialStorage::store_transform_transposed_3x4(inst->transform, instance_data.transform);
+ 			RendererRD::MaterialStorage::store_transform_transposed_3x4(inst->prev_transform, instance_data.prev_transform);
+@@ -2848,6 +2871,13 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
+ 			continue;
+ 		}
+ 
++		if constexpr (p_pass_mode == PASS_MODE_MOTION_VECTORS) {
++			// QuestCity patch 0036: a surface without depth takes the motion of what is behind it.
++			if (!(surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
++				continue;
++			}
++		}
++
+ 		SceneShaderForwardMobile::ShaderSpecialization pipeline_specialization = p_params->base_specialization;
+ 		pipeline_specialization.multimesh = bool(inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH);
+ 		pipeline_specialization.multimesh_format_2d = bool(inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D);
+@@ -2878,6 +2908,18 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
+ 			pipeline_specialization.reflection_probes = qc_count_for(inst->reflection_probe_count);
+ 			pipeline_specialization.decals = inst->decals_count > 0;
+ 
++			if constexpr (p_pass_mode == PASS_MODE_MOTION_VECTORS) {
++				// QuestCity patch 0036: the vectors do not depend on what lights the surface: one pipeline for all of it.
++				const SceneShaderForwardMobile::ShaderSpecialization &none = scene_shader.default_specialization;
++				pipeline_specialization.use_light_projector = false;
++				pipeline_specialization.use_light_soft_shadows = false;
++				pipeline_specialization.omni_lights = none.omni_lights;
++				pipeline_specialization.spot_lights = none.spot_lights;
++				pipeline_specialization.area_lights = none.area_lights;
++				pipeline_specialization.reflection_probes = none.reflection_probes;
++				pipeline_specialization.decals = false;
++			}
++
+ #ifdef DEBUG_ENABLED
+ 			if (unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_LIGHTING)) {
+ 				material_uniform_set = scene_shader.default_material_uniform_set;
+@@ -3131,6 +3173,11 @@ void RendererSceneRenderImplementation::RenderForwardMobile::GeometryInstanceFor
+ 	RenderGeometryInstanceBase::set_transform(p_transform, p_aabb, p_transformed_aabb);
+ }
+ 
++void RenderForwardMobile::GeometryInstanceForwardMobile::reset_motion_vectors() {
++	// QuestCity patch 0036: as the Forward+ renderer's (a teleported instance).
++	prev_transform = transform;
++}
++
+ void RenderForwardMobile::GeometryInstanceForwardMobile::set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) {
+ 	lightmap_instance = p_lightmap_instance;
+ 	lightmap_uv_scale = p_lightmap_uv_scale;
+@@ -3960,6 +4007,7 @@ void RenderForwardMobile::_update_shader_quality_settings() {
+ RenderForwardMobile::RenderForwardMobile() {
+ 	singleton = this;
+ 
++	GLOBAL_DEF("rendering/rendering_device/vulkan/qc_mv_pass", true); // QuestCity patch 0036: the mark that the motion-vector pass is right (space_warp.gd asks for it)
+ 	{
+ 		// QuestCity patch 0026: see qc_count_for above.
+ 		qc_merge_single_lights = GLOBAL_DEF("rendering/rendering_device/vulkan/qc_merge_single_light_variants", false);
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+index 2df48a9..2736db0 100644
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+@@ -548,6 +548,7 @@ protected:
+ 		uint64_t prev_transform_change_frame = UINT_MAX;
+ 		bool prev_transform_dirty = true;
+ 		Transform3D prev_transform;
++		uint64_t qc_drawn_frame = 0; // QuestCity patch 0036: the last frame the camera's lists had it
+ 
+ 		// lightmap
+ 		uint32_t gi_offset_cache = 0; // !BAS! Should rename this to lightmap_offset_cache, in forward clustered this was shared between gi and lightmap
+@@ -581,6 +582,7 @@ protected:
+ 		virtual void _mark_dirty() override;
+ 
+ 		virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) override;
++		virtual void reset_motion_vectors() override;
+ 		virtual void set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) override;
+ 		virtual void set_lightmap_capture(const Color *p_sh9) override;
+ 
+diff --git a/servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.cpp b/servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.cpp
+index 0d598bf..c5a2fd1 100644
+--- a/servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.cpp
++++ b/servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.cpp
+@@ -423,6 +423,15 @@ void SceneShaderForwardMobile::ShaderData::_create_pipeline(PipelineKey p_pipeli
+ 		}
+ 	}
+ 
++	if (p_pipeline_key.version == SHADER_VERSION_MOTION_VECTORS_MULTIVIEW) {
++		// QuestCity patch 0036: the vector is written as it is. A cut-out blended it with its own alpha, which is 0 in this
++		// pass: it wrote its depth and kept the vector of what was behind it.
++		blend_state = blend_state_opaque;
++		multisample_state.enable_alpha_to_coverage = false;
++		multisample_state.enable_alpha_to_one = false;
++		depth_stencil_state.enable_depth_write = depth_draw != DEPTH_DRAW_DISABLED;
++	}
++
+ 	// Convert the specialization from the key to pipeline specialization constants.
+ 	Vector<RD::PipelineSpecializationConstant> specialization_constants;
+ 	RD::PipelineSpecializationConstant sc;

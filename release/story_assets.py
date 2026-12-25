@@ -168,10 +168,17 @@ def cmd_scripts(_a: argparse.Namespace) -> None:
     print(f"{len(names)} story-set scripts -> {OUT_SCRIPTS}")
 
 
+# clip dictionaries the engine itself plays from gamedata/anims (scripts/chars/clip_dicts.gd), whatever the scripts name:
+# a mission character's death (script_combat.gd DEATH_DICT: without it the dead one stayed on its feet; death_motion.gd)
+# and the player's jump (player.gd JUMP_DICT). No script names them, so 0.1's first packs had neither (12-25).
+ENGINE_ANIMS = ("dam_ko@shot", "move_jump")
+
+
 def finish_lists(a: argparse.Namespace, per: dict[str, dict], idx) -> None:
     """The union of the scripts' lists without GTA Online's models -> story_assets_release.json and the converters' lists."""
     doc = union_lists(per)
     gone = {k: [] for k in ("vehicles", "peds", "props")} if a.online else cut_online(doc, per, _archives(idx))
+    doc["anims"] = sorted(set(doc.get("anims", [])) | set(ENGINE_ANIMS))
     doc["_scope"] = [a.scope]
     rc = release_cache()
     vehicles = export_vehicles(doc, gone, parked_models() if not a.no_parked else [], train_models())

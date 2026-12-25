@@ -205,3 +205,8 @@ too; `tools/godot_patches/0035-qc-shader-compile-wait-helps.patch` (`core/object
 `servers/rendering/renderer_rd/shader_rd.cpp`): the thread that waits for a shader's compilation runs it. Same terms:
 diffs against the tree, context lines only. The engine asset also holds a Windows editor built from the same source with
 our shader patches: it exports the APK, so that the shaders it bakes are those the engine looks for.
+
+Release 0.1 (12-25): `tools/godot_patches/0036-qc-motion-vector-pass.patch`
+(`servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp` / `.h`, `scene_shader_forward_mobile.cpp`): the motion-vector
+pass uses the eyes' camera; `tools/godot_patches/0037-qc-motion-vector-drawn.patch` (`render_forward_mobile.cpp` / `.h`): an instance's
+previous transform is where it was last drawn. Same terms: diffs against the tree, context lines only.

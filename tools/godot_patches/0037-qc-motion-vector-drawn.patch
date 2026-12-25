@@ -1,0 +1,43 @@
+QuestCity patch 0037 (12-25): an instance's previous transform in the motion-vector pass is where it was last DRAWN (Mobile renderer).
+
+Seen on the headset with patch 0036: driving with SpaceWarp, about 1 synthesized picture in 7 had the car round the driver blown up
+towards the eyes and the edges of the view smeared (5 of 36 screen shots; 0 of 37 without SpaceWarp): the car had no motion of its
+own in those frames, so it got the camera's. Stock keeps prev_transform by the frame counter in set_transform; an update of the
+instances between two draws, or a frame without the headset's view, breaks it. Off as long as no runtime asks for motion vectors
+(the transform is kept, nothing reads it). MIT, as Godot; made against qc30's tree (0003 .. 0036).
+
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+index 2e275f0..9125a07 100644
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.cpp
+@@ -2403,11 +2403,14 @@ void RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, uint
+ 		}
+ 
+ 		if (p_render_list != RENDER_LIST_SECONDARY && inst->qc_drawn_frame != frame) {
+-			// QuestCity patch 0036: what was not drawn the frame before (new, from a pool, another LOD, back in view) has not
++			// QuestCity patch 0036: what was not drawn the frames before (new, from a pool, another LOD, back in view) has not
+ 			// moved: it had the vector from where it was last, or from the map's origin.
+-			if (frame - inst->qc_drawn_frame > 1) {
+-				inst->prev_transform = inst->transform;
+-			}
++			// QuestCity patch 0037: and what was drawn has moved from where it was DRAWN. prev_transform is the one before the
++			// frame's first set_transform by the frame counter; when the instances are brought up to date between two draws
++			// (a query, a flush of the queue) this frame's transform counts for the last one, and the previous one is this
++			// frame's already: no motion of its own. The car round a driver then took the camera's, metres a frame.
++			inst->prev_transform = frame - inst->qc_drawn_frame > 3 ? inst->transform : inst->qc_drawn_transform;
++			inst->qc_drawn_transform = inst->transform;
+ 			inst->qc_drawn_frame = frame;
+ 		}
+ 
+diff --git a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+index 2736db0..9a1696e 100644
+--- a/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
++++ b/servers/rendering/renderer_rd/forward_mobile/render_forward_mobile.h
+@@ -549,6 +549,7 @@ protected:
+ 		bool prev_transform_dirty = true;
+ 		Transform3D prev_transform;
+ 		uint64_t qc_drawn_frame = 0; // QuestCity patch 0036: the last frame the camera's lists had it
++		Transform3D qc_drawn_transform; // QuestCity patch 0037: ... and where it was drawn then
+ 
+ 		// lightmap
+ 		uint32_t gi_offset_cache = 0; // !BAS! Should rename this to lightmap_offset_cache, in forward clustered this was shared between gi and lightmap

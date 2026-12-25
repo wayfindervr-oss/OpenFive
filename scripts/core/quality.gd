@@ -121,7 +121,7 @@ const REFLECTIONS := {"very_low": 0, "low": 1}
 ## Peds and traffic density per preset when no `--pop-density=` is given (population.gd)
 const POP_DENSITY := {"very_low": 0.5, "low": 0.7}
 ## Application SpaceWarp per preset (space_warp.gd); perf round 3: Normal off (72 rendered)
-## User 10-31: always off on every preset (black sprites in the left lens); space_warp.gd ignores the menu row too.
+## Off on every preset; the menu row turns it on, on an engine with patch 0036 (space_warp.gd).
 const SPACEWARP := {"very_low": false, "low": false, "normal": false, "high": false, "very_high": false, "ultra": false}
 ## foveation level per preset, -1 = the project's (off) (pause menu: `--foveation=0..3`, fixed). Perf round 3:
 ## normal at most 3, dynamic (FOVEATION_DYNAMIC: the runtime raises it only while the GPU is short of time;

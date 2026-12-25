@@ -265,3 +265,31 @@ def test_allowlist_refuses_gamedata_source_in_project(tmp_path: Path) -> None:
     (tmp_path / "p" / "gamedata" / "hills.png").write_bytes(b"x")
     fake_apk(tmp_path / "a.apk", [("assets/.godot/imported/hills.png-0123456789abcdef0123456789abcdef.ctex", b"x")])
     assert len(apk_allowlist.check(tmp_path / "a.apk", tmp_path / "p")) == 1
+
+
+# files the engine reads that no build step wrote: the first 0.1 packs shipped without them (12-25)
+ENGINE_FILES = {"population": ["gamedata/population/fuel_pumps.json", "gamedata/population/script_scenarios/index.json"],
+                "missions": ["gamedata/anims/dam_ko@shot", "gamedata/anims/move_jump"]}
+
+
+def test_engine_files_are_step_outputs() -> None:
+    steps = {s["id"]: s for s in json.loads((ROOT / "release" / "packs.json").read_text(encoding="utf-8"))["steps"]}
+    for step, files in ENGINE_FILES.items():
+        missing = [f for f in files if f not in steps[step]["outputs"]]
+        assert not missing, f"step {step} does not promise {missing}"
+
+
+def test_engine_clip_dictionaries_are_listed() -> None:
+    """The dictionaries the engine names itself, whatever the scripts list, are in the story lists."""
+    import re
+
+    import story_assets
+
+    def const(path: str, name: str) -> str:
+        src = (ROOT / path).read_text(encoding="utf-8")
+        m = re.search(rf'^const {name} := "([^"]+)"', src, re.M)
+        assert m, f"{path}: no const {name}"
+        return m.group(1)
+
+    for path, name in (("scripts/script_vm/script_combat.gd", "DEATH_DICT"), ("scripts/player/player.gd", "JUMP_DICT")):
+        assert const(path, name) in story_assets.ENGINE_ANIMS

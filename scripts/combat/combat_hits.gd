@@ -323,6 +323,8 @@ static func _hit_ped(shooter: Node3D, origin: Vector3, dir: Vector3, info: Dicti
 		mgr.start("core", "blood_entry", Transform3D(_basis_y(-dir), pos))
 	tp = HeldWeapon.prof("hit.blood", tp)
 	var writhing := false
+	# USER 12-25: a pistol's round that does not kill puts nobody down, badly hurt or not (ShotTuning.STAYS_UP)
+	var stays := ShotTuning.on and str(info.get("group", "")) in ShotTuning.STAYS_UP
 	var animal := AmbientAnimals.of_ped(ped)
 	if h < PED_DEAD_BELOW:
 		if animal or pc == null or not pc.die_writhing(ped):
@@ -333,19 +335,26 @@ static func _hit_ped(shooter: Node3D, origin: Vector3, dir: Vector3, info: Dicti
 		# shot reactions for missions 12-24: a mission character's body takes the bullet where its script allows it
 		if dmg > 0.0 and ShotTuning.on:
 			load("res://scripts/script_vm/script_shot.gd").wounded(ped, dir, pos, part, info, origin)
+	elif ped is AmbientPed and (ped as AmbientPed).state == AmbientPed.DRIVER:
+		pass   # (12-25: a living driver keeps his seat: a stagger or a writhe stood him up in the car, or he ran on inside it; the car flees below)
 	elif animal:
 		pass   # (animals round: no writhe or human stagger; its EVENT_DAMAGE response comes through PedReactions.ped_hit)
 	elif pc != null and RagdollPool.can_shot(ped) and not pc.is_writhing(ped):
 		# shot reactions 12-24: every near person's body takes the bullet, fighters and officers too; one hurt badly
 		# loses its balance and writhes once it is down (a leg shot alone no longer does that: the leg gives way)
 		var fights := pc.is_fighting(ped) or ped.is_in_group("qc_police")
-		if not RagdollPool.of(shooter).shot(ped as AmbientPed, dir, pos, part, info, false, origin, fights, h < PedCombat.WRITHE_BELOW) \
-				and h >= PedCombat.WRITHE_BELOW and PedReactions.exists():
+		var bad := h < PedCombat.WRITHE_BELOW and not stays
+		if not RagdollPool.of(shooter).shot(ped as AmbientPed, dir, pos, part, info, false, origin, fights, bad) \
+				and not bad and PedReactions.exists():
 			PedReactions.of(shooter).shot_clip(ped as AmbientPed, dir, origin)
-		if h < PedCombat.WRITHE_BELOW:
+		if bad:
 			writhing = pc.survived(ped, part, h)
+		elif stays and part in PedCombat.LEGS:
+			ped.set_meta("qc_leg_shot", true)   # (it limps from here on: PedCombat.injured_move)
 	elif pc != null:
-		writhing = pc.survived(ped, part, h)
+		writhing = pc.is_writhing(ped) if stays else pc.survived(ped, part, h)
+		if stays and part in PedCombat.LEGS and ped is AmbientPed:
+			ped.set_meta("qc_leg_shot", true)
 		if not writhing and ped is AmbientPed and PedReactions.exists():
 			PedReactions.of(shooter).shot_clip(ped as AmbientPed, dir, origin)   # (shot reactions 12-24: out of the ragdolls' range)
 		tp = HeldWeapon.prof("hit.survived", tp)

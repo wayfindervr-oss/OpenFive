@@ -9,7 +9,7 @@
 #   -DryRun     show what would be done; downloads, conversion, signing and installs are skipped
 #   -AllowUnpinned  developers: accept downloads that release\toolchain.json does not pin yet (hashes recorded)
 #   -EngineFrom a local copy of the engine release asset (until release assets are published)
-#   -FromSource build the engine and our libraries from source (needs VS 2022 Build Tools, NDK; adds 1-2 h)
+#   -FromSource not working yet: the patches and the build script are in tools/godot_patches
 #   -DevDebugKey sign with the public debug key instead of a personal key (developers only)
 #
 # Rules it keeps: nothing on C: unless you choose it; the GTA V folder is only read; keys never leave the work
@@ -204,11 +204,11 @@ function Install-Engine([string]$w, $tc) {
 	$ea = $tc.engine_assets
 	$dest = Join-Path $w "tools\godot_custom\$($ea.engine)"
 	if ((Test-Path (Join-Path $dest "templates\android_source.zip")) -and (-not $ea.editor -or (Test-Path (Join-Path $dest ($ea.editor -replace '/', '\'))))) { Say "  ok engine $($ea.engine) (installed)"; return }
-	if ($FromSource) { Say "  engine: -FromSource builds it in the apk step"; return }
+	if ($FromSource) { Fail "-FromSource does not build the engine yet: use the download, or -EngineFrom <questcity-engine-$($ea.engine)-4.7.2.zip>" }
 	$zip = $EngineFrom
 	if ($zip -eq "") {
-		if ($null -eq $ea.url -and $DryRun) { Say "  (dry run) the engine asset is not published yet (real runs need -EngineFrom or -FromSource)"; return }
-		if ($null -eq $ea.url) { Fail "the engine release asset is not published yet: pass -EngineFrom <questcity-engine-$($ea.engine)-4.7.2.zip> or -FromSource" }
+		if ($null -eq $ea.url -and $DryRun) { Say "  (dry run) the engine asset is not published yet (real runs need -EngineFrom)"; return }
+		if ($null -eq $ea.url) { Fail "the engine release asset is not published yet: pass -EngineFrom <questcity-engine-$($ea.engine)-4.7.2.zip>" }
 		$d = Get-Download ([pscustomobject]@{ id = "engine"; url = $ea.url; size = $null; sha256 = $ea.sha256 }) (Join-Path $w "tools\dl")
 		$zip = $d.file
 	}

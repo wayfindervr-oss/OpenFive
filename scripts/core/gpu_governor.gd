@@ -131,7 +131,8 @@ static func runtime_dr() -> bool:
 		and bool(ProjectSettings.get_setting(RUNTIME_DR_TAKEN, true))
 
 static func mono_available() -> bool:
-	return ProjectSettings.has_setting(MONO_MARK) and OS.get_environment(ENV_OLD_MONO) != "1" and not SpaceWarp.active
+	return ProjectSettings.has_setting(MONO_MARK) and OS.get_environment(ENV_OLD_MONO) != "1" \
+			and (not SpaceWarp.active or OS.get_environment("QC_SW_MONO") == "1")
 
 ## The split at rest these arguments ask for (m; 0 = off), whatever the engine.
 static func mono_rest_for(args: PackedStringArray, lock_fps: int) -> float:

@@ -232,6 +232,12 @@ const DOWN := {
 	"leg/light":   [1.0, 1.0, 1.0, 0.55, 0.70],    ## (6 of 6; 3 of 3 fighting)
 	"leg/heavy":   [0.67, 1.0, 1.0, 0.45, 0.60],   ## (2 of 3)
 }
+## The user's rule (12-25): a pistol's round that does not kill puts nobody down, wherever it hits; they stagger and stay on their
+## feet. The shares above are what the logged game did; for a living one hit by a pistol they now say who staggers HARD
+## instead: further, for longer.
+const STAYS_UP := ["GROUP_PISTOL"]
+const HARD_BRAKE_S := {"torso": 0.36, "leg": 0.28, "arm": 0.30}   ## CHOSEN  the hips brake over this (else BRAKE_S): 2 or 3 steps
+const HARD_STAY_S := Vector2(1.35, 1.75) ## CHOSEN  ... and it has its own behaviour back after this
 ## who is still on its feet: the hips take this speed and brake over BRAKE_S (MEASURED, real: chest / pistol 10, 18, 25, 32, 41,
 ## 46, 49 cm back after 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5 s; leg / pistol 14, 26, 33, 39, 51, 60, 65)
 const KICK_V := {"torso": 2.2, "leg": 2.9, "arm": 1.6}

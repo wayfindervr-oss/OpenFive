@@ -3,6 +3,7 @@ extends "res://scripts/tests/shot_react_cases.gd"
 ## what must not happen on the way. Each comes from a finding of the review of round 2 (the ids in brackets) and failed on
 ## 3daccd03. The measured set (shot_react_cases.gd) stays as it is.
 
+const SMG := "WEAPON_SMG"         ## for the cases that need one badly hurt to go down (a pistol's living stay up: `pistol_up`)
 const FACE := Vector3(0, 0, -1)   ## the peds face -Z; a shot from the front goes along +Z
 
 class FakePlayer extends StaticBody3D:
@@ -186,7 +187,7 @@ func _state_queued_writhes() -> void:
 	await ticks(2)
 	shoot(p, 29.0)
 	for i in 3:
-		shoot(q, 29.0)
+		shoot(q, 29.0, "SKEL_Spine3", Vector3(0, 0, 1), SMG)
 	check(pc.is_writhing(q), "queued_writhes: under 140 it writhes")
 	var r := await follow(w, 7.0)
 	check(float(r[0]) < 0.45, "queued_writhes: it goes down (%.2f m)" % r[0])
@@ -346,11 +347,119 @@ func _state_flees_then_writhes() -> void:
 	cam.global_position = p.global_position + Vector3(6, 1.7, 0)
 	var w := watch(p)
 	await ticks(2)
-	shoot(p, 78.0)
+	shoot(p, 78.0, "SKEL_Spine3", Vector3(0, 0, 1), SMG)
 	check(pc.is_writhing(p), "flees_then_writhes: at 122 it writhes")
 	var r := await follow(w, 6.0)
 	check(float(r[0]) < 0.45 and float(r[1]) < 0.6, "flees_then_writhes: down, and it stays there (low %.2f, rose to %.2f, %s)" % [r[0], r[1], p.clip])
 	check(not PedReactions.of(self).active.has(p), "flees_then_writhes: no flight any more")
+
+## [the user's rule, 12-25] a pistol's round that does not kill leaves everybody on their feet, wherever it hits, from any side, standing,
+## walking, running or fighting; and it is seen: a hit moves them. Badly hurt or shot again, too. What kills
+## still fells, and so do the other guns.
+func _state_pistol_up() -> void:
+	var low := 9.0
+	var worst := ""
+	var up := 0
+	var n := 0
+	var moved: Array[float] = []
+	var steps := 0
+	for bone: String in ["SKEL_Spine3", "SKEL_Spine0", "SKEL_L_UpperArm", "SKEL_R_Thigh", "SKEL_L_Calf", "SKEL_Neck_1"]:
+		for move: String in ["stand", "walk", "run", "fight"]:
+			for from: Vector3 in [Vector3(0, 0, 1), Vector3(0, 0, -1), Vector3(1, 0, 0)]:
+				var p := ped(spot(), 0.0, move)
+				await ticks(12)
+				var w := watch(p)
+				await ticks(2)
+				var x0: Vector3 = w.cur[0]
+				var res := shoot(p, 26.0, bone, from)
+				var r := await follow(w, 2.6, func(i: int) -> void:
+					if i == 72 and move == "stand":
+						moved.append(Vector2(w.cur[0].x - x0.x, w.cur[0].z - x0.z).length()))
+				n += 1
+				var name := "%s %s %s (%s)" % [bone, move, from, res.get("part", res.get("kind", ""))]
+				if float(r[0]) < low:
+					low = float(r[0])
+					worst = name
+				if float(r[0]) >= 0.62 and float(r[2]) >= 0.75 and not pc.is_writhing(p) and not p.has_meta("qc_prone"):
+					up += 1
+				else:
+					print("    down: %s low %.2f end %.2f writhes %s" % [name, r[0], r[2], pc.is_writhing(p)])
+				w.queue_free()
+				pc.fighters.erase(p)
+				pop.peds.erase(p)
+				p.queue_free()
+				await ticks(1)
+	check(up == n, "pistol_up: one round, %d of %d stay on their feet (the lowest hips %.2f m: %s)" % [up, n, low, worst])
+	moved.sort()
+	check(moved.size() > 0 and moved[moved.size() / 2] >= 0.15, "pistol_up: ... and it is a stagger (a standing one moves %.2f m in the middle case)" % (moved[moved.size() / 2] if not moved.is_empty() else -1.0))
+	# round after round, down to nearly nothing; then the one that kills
+	for bone: String in ["SKEL_Spine3", "SKEL_R_Thigh"]:
+		var p := ped(spot())
+		await ticks(12)
+		var w := watch(p)
+		await ticks(2)
+		for i in 3:
+			shoot(p, 30.0, bone)
+			await ticks(20)
+		var r := await follow(w, 2.6)
+		check(float(r[0]) >= 0.62 and float(r[2]) >= 0.75 and not pc.is_writhing(p), "pistol_up %s: three rounds, badly hurt: on its feet (low %.2f, end %.2f)" % [bone, r[0], r[2]])
+		shoot(p, 200.0, bone)
+		r = await follow(w, 3.0)
+		check(bool(p.get_meta("qc_dead", false)) and float(r[2]) < 0.45, "pistol_up %s: the fourth kills, and it falls (end %.2f)" % [bone, r[2]])
+	for k: Array in [["SKEL_Head", 200.0, "WEAPON_PISTOL", "a shot in the head"], ["SKEL_Spine3", 60.0, "WEAPON_PUMPSHOTGUN", "a shotgun's shell, alive"]]:
+		var p := ped(spot())
+		await ticks(12)
+		var w := watch(p)
+		await ticks(2)
+		shoot(p, k[1], k[0], Vector3(0, 0, 1), k[2])
+		var r := await follow(w, 2.0)
+		check(float(r[0]) < 0.45, "pistol_up: %s still fells (%.2f m)" % [k[3], r[0]])
+	# a leg shot leaves a limp
+	var q := ped(spot())
+	await ticks(12)
+	shoot(q, 10.0, "SKEL_R_Thigh")
+	await ticks(150)
+	check(PedCombat.injured_move(q, false), "pistol_up: shot in the leg it limps, though hardly hurt")
+
+## [review 12-25] a traffic driver shot and alive keeps his seat (he was stood up in the car, or fled inside it); an officer out of the
+## ragdolls' range shows the hit, and nobody in a car plays a standing clip.
+func _state_seated_and_far() -> void:
+	var p := ped(spot())
+	p.state = AmbientPed.DRIVER
+	await ticks(10)
+	for bone: String in ["SKEL_Spine3", "SKEL_R_Thigh", "SKEL_Spine3"]:
+		for gun: String in ["WEAPON_PISTOL", SMG]:
+			shoot(p, 12.0, bone, Vector3(0, 0, 1), gun)
+			await ticks(20)
+	check(p.state == AmbientPed.DRIVER and rag(p) == null and not PedReactions.of(self).active.has(p) and not pc.is_writhing(p),
+		"seated_and_far: the driver sits on (state %d, %s)" % [p.state, p.clip])
+	var b := spot()
+	var pd := _dispatch()
+	await ticks(3)
+	pd.player.global_position = b + Vector3(0, 0, -60)
+	pd.wanted.last_seen = pd.player.global_position
+	var o := pd._acquire("s_m_y_cop_01")
+	check(o != null, "seated_and_far: an officer")
+	if o == null:
+		return
+	o.global_position = b
+	cam.global_position = b + Vector3(0, 1.7, -60)
+	var u := PoliceDispatch.Unit.new()
+	u.officers = [o]
+	pd.units.append(u)
+	for i in 40:
+		pd._officer(u, o, DT)
+		await ticks(1)
+	shoot(o, 20.0, "SKEL_R_Thigh")
+	pd._officer(u, o, DT)
+	check("non_melee_damage" in o.clip, "seated_and_far: an officer 60 m off shows the hit (%s)" % o.clip)
+	o.set_meta("shot_until_ms", 0)
+	for i in 150:   # (he draws first: he had come with his gun holstered)
+		pd.wanted.seen = false
+		pd.wanted.last_seen = o.global_position + Vector3(0, 0, -60)   # (he has to run there)
+		pd._officer(u, o, DT)
+		await ticks(1)
+	check("move_injured" in o.clip, "seated_and_far: and limps after it (%s; %s, %.0f m from where he should be, health %s)" % [o.clip, o.get_meta("pstate", ""), o.global_position.distance_to(pd.wanted.last_seen), o.get_meta("qc_health", 200)])
 
 ## [state-5] its upright capsule does not come back into its falling body (the player near, the real population step).
 func _state_no_capsule() -> void:
@@ -369,7 +478,7 @@ func _state_no_capsule() -> void:
 	await ticks(30)
 	check(p.body != null, "no_capsule: a bystander near the player has it")
 	for i in 3:
-		shoot(p, 26.0)
+		shoot(p, 26.0, "SKEL_Spine3", Vector3(0, 0, 1), SMG)
 		await ticks(8)
 	check(pc.is_writhing(p), "no_capsule: three rounds, it writhes")
 	var with := 0
@@ -427,7 +536,7 @@ func _state_officer_down() -> void:
 	check(int(pd.stats["shots"]) > 0, "officer_down: he fires at two stars (%d)" % int(pd.stats["shots"]))
 	var w := watch(o)
 	await ticks(2)
-	shoot(o, 66.0)
+	shoot(o, 66.0, "SKEL_Spine3", Vector3(0, 0, 1), SMG)
 	check(pc.is_writhing(o), "officer_down: at 134 he writhes")
 	var n0 := int(pd.stats["shots"])
 	var r := await follow(w, 6.0, func(_i: int) -> void:
@@ -901,7 +1010,7 @@ func _state_endurance() -> void:
 				1: shoot(p, 150.0, "SKEL_Head")          # dead, the ragdoll
 				2: shoot(p, 1.0)
 				3: shoot(p, 1.0, "SKEL_Spine3", Vector3(0, 0, 1), "WEAPON_CARBINERIFLE")
-				4: shoot(p, 70.0)                        # writhes
+				4: shoot(p, 70.0, "SKEL_Spine3", Vector3(0, 0, 1), SMG)   # writhes
 				5:
 					for z in 4:
 						shoot(p, 29.0)                   # queued with the one before, dies

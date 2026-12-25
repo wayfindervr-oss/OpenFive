@@ -78,8 +78,11 @@ func _run() -> void:
 		for r in pm.page_rows("MENU_UNIQUE_ID_SETTINGS_DISPLAY"):
 			if str(r["pref"]) == QuestPrefs.PREF_ONLINE_EXTRAS:
 				row = r
-		check(not row.is_empty() and row["label"] == "Online map extras" and (row["values"] as Array).size() == 2,
-			"Display page: 'Online map extras' Off / On (%s)" % str(row.get("values", [])))
+		if OnlineExtras.present():
+			check(not row.is_empty() and row["label"] == "Online map extras" and (row["values"] as Array).size() == 2,
+				"Display page: 'Online map extras' Off / On (%s)" % str(row.get("values", [])))
+		else:
+			check(row.is_empty(), "Display page: no row without the extras' pack (it would do nothing)")
 		pm.free()
 	else:
 		print("skip  pause row (pausemenu.xml not exported)")

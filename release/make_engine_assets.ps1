@@ -1,11 +1,11 @@
 # Maintainers: packs the engine release asset (no game data: Godot 4.7.2 + our patches, and our GDExtensions) and
-# writes its hashes into release\toolchain.json's engine_assets. Run after build_godot.ps1 -Name qc29 -Android and the
+# writes its hashes into release\toolchain.json's engine_assets. Run after build_godot.ps1 -Name qc31 -Android and the
 # native builds (scripts\*\native\build.ps1 -Platform android -Target template_release / -Platform windows -Target
 # template_debug) of the release commit.
-#   powershell -File release\make_engine_assets.ps1 [-Engine qc29] [-Editor qc24e] [-Out <folder>]
+#   powershell -File release\make_engine_assets.ps1 [-Engine qc31] [-Editor qc24e] [-Out <folder>]
 #   -Editor: the Windows editor that exports the APK (built from the same shader patches: the shader baker hashes the
 #   exporting editor's shader sources, a stock editor's baked shaders are never found by the patched engine; 12-24)
-param([string]$Engine = "qc29", [string]$Editor = "qc24e", [string]$Out = "")
+param([string]$Engine = "qc31", [string]$Editor = "qc24e", [string]$Out = "")
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $Here "..\tools\paths.ps1")

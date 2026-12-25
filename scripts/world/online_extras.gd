@@ -94,6 +94,11 @@ static func _pack_path() -> String:
 			return p
 	return ""
 
+## Whether there are extras to show at all: the pack is an optional step of the build (release/packs.json), and without
+## it the pause row does nothing, so it is not shown (GfxPauseMenu.row_shown).
+static func present() -> bool:
+	return _in_res() or not _pack_path().is_empty()
+
 ## Mounts the pack (when the project does not hold gamedata/quest_extras itself); whether its index is there.
 static func mount() -> bool:
 	if not (FileAccess.file_exists(ROOT + "/manifest.json") and not OS.has_feature("template")):

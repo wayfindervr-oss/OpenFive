@@ -493,6 +493,10 @@ static func row_shown(r: Dictionary) -> bool:
 		"trigger":
 			var uh := str((r["item"] as Dictionary).get("unique_hash", ""))
 			return uh in ANSWERED_TRIGGERS or uh.begins_with("RESTORE_DEFAULTS")
+	if str(r["pref"]) == QuestPrefs.PREF_ONLINE_EXTRAS and not OnlineExtras.present():
+		return false
+	if str(r["pref"]) == QuestPrefs.PREF_SPACEWARP and not SpaceWarp.offered():
+		return false
 	return QuestPrefs.is_active(str(r["pref"]))
 
 ## The rows shown: inert ones out, then the separators tidied (a ruled header stays only with rows under it).

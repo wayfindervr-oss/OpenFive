@@ -120,6 +120,7 @@ var cw: Array[Vector3] = []
 # round 2: what the shot decides (ShotTuning.DOWN: the real game's shares and times)
 var fall_at := -1.0              ## the fall begins then (-1: it stays up)
 var stay_until := -1.0           ## ... and has its own behaviour back about then
+var brake_s := T.BRAKE_S         ## the hips brake over this (a hard stagger: T.HARD_BRAKE_S)
 var kind := "light"              ## of the fall: ShotTuning.THROW_V
 var thrown := false              ## falling as thrown over by the shot (_go_over)
 var firm := 1.0                  ## the back's hold in it
@@ -409,10 +410,11 @@ func hit(p_part: String, dir: Vector3, at: Vector3, info: Dictionary, kills: boo
 	if kills:
 		die(i == HEAD)
 	if not volley and phase != Phase.FALL:
-		_decide(i, flat, run, kills)
+		_decide(i, flat, run, kills, str(info.get("group", "")) in T.STAYS_UP)
 
-## Does it go down, and when (the real game's shares). A second hit counts again.
-func _decide(i: int, flat: Vector3, run: Vector3, kills: bool) -> void:
+## Does it go down, and when (the real game's shares). A second hit counts again. `stays`: the weapon fells no living one
+## (T.STAYS_UP), the share staggers harder instead.
+func _decide(i: int, flat: Vector3, run: Vector3, kills: bool, stays := false) -> void:
 	var cls := "head" if i in [HEAD, NECK] else ("leg" if i >= LTH else ("arm" if i in [LUA, LFA, LHAND, RUA, RFA, RHAND] else "torso"))
 	var heavy := not set_key in ["normal", "smg"]
 	gut = i in [PELVIS, SP0, SP1]
@@ -433,7 +435,14 @@ func _decide(i: int, flat: Vector3, run: Vector3, kills: bool) -> void:
 		at = 0.0 if cls != "leg" or ran else at
 	if hits > 1:
 		p = 1.0 - pow(1.0 - p, 1.5)   # (INFERRED: the second round finds it off balance)
-	if rng.randf() < p:
+	var goes := rng.randf() < p
+	if stays and not kills:
+		if fall_at < 0.0:
+			var hard := goes and not ran and not fighter
+			brake_s = float(T.HARD_BRAKE_S.get(cls, T.HARD_BRAKE_S["torso"])) if hard else T.BRAKE_S
+			var k := T.FIGHT_BACK_S if fighter else (T.HARD_STAY_S if hard else T.STAY_S)
+			stay_until = maxf(stay_until, t + rng.randf_range(k.x, k.y) - (0.0 if fighter else T.STAND_BLEND_S))
+	elif goes:
 		fall_at = t + at if fall_at < 0.0 else minf(fall_at, t + at)
 		stay_until = -1.0
 		if at <= 0.0:
@@ -811,7 +820,7 @@ func _balance(dt: float) -> void:
 		# (on one leg with the other shot from under it, the ped sinks rather than topples away)
 		var one := 0.4 if slack[0] > 0.0 or slack[1] > 0.0 or swing[0] != null and swing[0].has("leg") or swing[1] != null and swing[1].has("leg") else 1.0
 		# (round 2: the real game's hips take the push and brake: they slide back half a metre, no pendulum tips them)
-		bv *= exp(-dt / (T.BRAKE_S if ran0 < 2.0 else T.BRAKE_RUN_S))
+		bv *= exp(-dt / (brake_s if ran0 < 2.0 else T.BRAKE_RUN_S))
 		if slack[0] > 0.0 or one < 1.0:
 			pass
 	# a wall: the hips stop, and so does the plan
@@ -1006,7 +1015,7 @@ func _swing(s: int, dt: float, xi: Vector3, near: Vector3) -> void:
 		var left := float(w["len"]) - float(w["t"])
 		var other := 1 - s
 		# (round 2: the hips brake, so: where they will have come to)
-		var brake: float = T.BRAKE_S if ran0 < 2.0 else T.BRAKE_RUN_S
+		var brake: float = brake_s if ran0 < 2.0 else T.BRAKE_RUN_S
 		var hp := _hips()
 		var land := Vector3(hp.x, 0, hp.z) + bv * (brake * (1.0 - exp(-maxf(left, 0.1) / brake)))
 		var d := land - near

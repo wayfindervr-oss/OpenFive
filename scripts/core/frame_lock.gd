@@ -81,7 +81,8 @@ static func sync() -> void:
 		hz = float(xr.get("display_refresh_rate"))
 	if hz <= 0.0:
 		hz = display_hz(fps)   # before the session runs: the rate RefreshRate will ask for
-	var n := roundi(hz / float(fps)) if fps > 0 and hz > 0.0 else 0
+	# (Application SpaceWarp: the runtime itself has the app render every second frame; the display rate stays the row's)
+	var n := roundi(hz / float(fps)) if fps > 0 and hz > 0.0 and not SpaceWarp.chosen else 0
 	var on := n >= 2
 	var period := int(1.0e9 / hz) if hz > 0.0 else 0
 	if on and not _maxfps_pacer:

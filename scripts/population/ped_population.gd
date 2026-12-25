@@ -1126,7 +1126,7 @@ func _release(p: AmbientPed) -> void:
 		RagdollPool.forget(p)
 		if PedCombat._instance != null and is_instance_valid(PedCombat._instance):
 			PedCombat._instance.fighters.erase(p)
-		for k in ["qc_prone", "qc_health"]:
+		for k in ["qc_prone", "qc_health", "qc_leg_shot"]:
 			if p.has_meta(k):
 				p.remove_meta(k)
 	# a pooled ped does nothing (its skeleton modifiers would still run)

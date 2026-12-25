@@ -33,6 +33,10 @@
 #     the crash while closing; Android templates only, seeded from qc27).
 #     qc29 = qc28 + "0035" (12-24: waiting for a shader's compilation runs it: a first start with no shader cache could
 #     hang for good; the 0.1 release, Android templates only, seeded from qc28).
+#     qc30 = qc29 + "0036" (12-25: the motion-vector pass of Application SpaceWarp in both eyes; Android templates only, seeded
+#     from qc29).
+#     qc31 = qc30 + "0037" (12-25: an instance's previous transform is where it was last drawn; Android templates only, seeded from
+#     qc30; qc30 was never released).
 #     Check that a name is unused in _tools\godot_src AND _tools\godot_custom before preparing a tree.
 #   -Seed <tree>: a first build copies that earlier build's tree (its compiled objects: an incremental build) and
 #     restores every source file to the stock 4.7.2 source before the patches go in (checked: no source file may

@@ -496,9 +496,10 @@ func die_writhing(ped: Node3D) -> bool:
 	fighters[p] = {"mode": Mode.DYING, "t": 0.0}
 	return true
 
-## Moves an injured ped (health below INJURED_BELOW) with the injured clips; false when it is not injured.
+## Moves an injured ped (health below INJURED_BELOW, or shot in the leg and still up) with the injured clips; false when it
+## is not injured.
 static func injured_move(p: AmbientPed, run: bool) -> bool:
-	if float(p.get_meta("qc_health", CombatHits.PED_HEALTH)) >= INJURED_BELOW:
+	if float(p.get_meta("qc_health", CombatHits.PED_HEALTH)) >= INJURED_BELOW and not p.has_meta("qc_leg_shot"):
 		return false
 	return CombatClips.play(p, "move_injured_generic", "run" if run else "walk", 0.2)
 

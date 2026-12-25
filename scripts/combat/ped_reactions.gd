@@ -340,6 +340,10 @@ static func chance_column(p: Node, by: Node3D) -> String:
 func _react(p: AmbientPed, event: String, source: Vector3, by: Node3D = null, target: Node3D = null) -> void:
 	if not ready():
 		return   # (the startup warm-up still loading: see warm)
+	if p.state == AmbientPed.DRIVER:
+		return   # (12-25: a driver in his seat: his car reacts, TrafficPopulation)
+	if ShotTuning.on and p.is_in_group("qc_police"):
+		return   # (12-25: PoliceDispatch has him; hit, he became a street fighter as well, and the two drove him in turn)
 	if p.state == 102 or p.state == 103:
 		return   # (diving from a car / a ragdoll: PedImpacts / RagdollPool raise EVENT_DAMAGE when it is up again)
 	stats["events"] += 1
@@ -573,9 +577,10 @@ func stagger(p: AmbientPed, clip_set: String, clip: String, source: Vector3) -> 
 ## _moving on the move), then what it does about it. A bullet during the clip starts it again.
 const SHOT_CLIP_SET := "melee@unarmed@streamed_core"
 func shot_clip(p: AmbientPed, dir: Vector3, source: Vector3) -> bool:
-	if not ShotTuning.on or p.state in [AmbientPed.DRIVER, PedImpacts.KNOCKED, PedImpacts.DODGE] or p.is_in_group("qc_police") \
+	var cop := p.is_in_group("qc_police")
+	if not ShotTuning.on or p.state in [AmbientPed.DRIVER, PedImpacts.KNOCKED, PedImpacts.DODGE] or cop and _seated(p) \
 			or AmbientAnimals.of_ped(p) or not CombatClips.ready(SHOT_CLIP_SET):
-		return false
+		return false   # (an officer in his car's seat too)
 	var l := p.global_basis.inverse() * dir
 	var side := ("front" if l.z > 0.0 else "back") if absf(l.z) >= absf(l.x) else ("right" if l.x < 0.0 else "left")
 	var clip := "non_melee_damage_" + side
@@ -584,6 +589,12 @@ func shot_clip(p: AmbientPed, dir: Vector3, source: Vector3) -> bool:
 	if not CombatClips.has_clip(SHOT_CLIP_SET, clip):
 		return false
 	var pc: PedCombat = PedCombat.of(self) if PedCombat.exists() else null
+	if cop:
+		# (12-25: an officer out of the ragdolls' range showed nothing: PoliceDispatch lets the clip play out)
+		if pc != null and pc.is_writhing(p) or not CombatClips.play(p, SHOT_CLIP_SET, clip, 0.125, true):
+			return false
+		p.set_meta("shot_until_ms", Time.get_ticks_msec() + int(p.clip_length() * 1000.0))
+		return true
 	if pc != null and (pc.is_fighting(p) or pc.is_writhing(p)):
 		pc.stagger(p, SHOT_CLIP_SET, clip)
 		return true
@@ -597,6 +608,12 @@ func shot_clip(p: AmbientPed, dir: Vector3, source: Vector3) -> bool:
 	p.state = REACT
 	active[p] = {"task": Task.STAGGER, "source": source, "t": 0.0, "aim_t": 0.0, "phase": "", "prev": -1, "shot": true}
 	return true
+
+static func _seated(p: Node) -> bool:
+	var n := p.get_parent()
+	while n != null and not n is GtaVehicle:
+		n = n.get_parent()
+	return n != null
 
 func _cower_step(p: AmbientPed, a: Dictionary, delta: float) -> void:
 	var kind := "stand" if int(a["task"]) == Task.COWER_STAND else "crouch"
