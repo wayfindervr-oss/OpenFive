@@ -29,6 +29,10 @@
 #     templates only, seeded from qc24). qc25 is master's (qc24 + 0031, Jolt).
 #     qc27 = qc26 + "0033" (12-23: the pipeline cache is measured and copied on a worker without the RenderingDevice's
 #     lock, every 30 s at most; the 0.1 release).
+#     qc28 = qc27 + "0034" (12-24: a freed mesh or material forgets the instances that hold it in release builds too:
+#     the crash while closing; Android templates only, seeded from qc27).
+#     qc29 = qc28 + "0035" (12-24: waiting for a shader's compilation runs it: a first start with no shader cache could
+#     hang for good; the 0.1 release, Android templates only, seeded from qc28).
 #     Check that a name is unused in _tools\godot_src AND _tools\godot_custom before preparing a tree.
 #   -Seed <tree>: a first build copies that earlier build's tree (its compiled objects: an incremental build) and
 #     restores every source file to the stock 4.7.2 source before the patches go in (checked: no source file may

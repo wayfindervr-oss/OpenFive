@@ -99,7 +99,7 @@
                       }
                   ],
     "nativedb":  {
-                     "_doc":  "alloc8or's native names, downloaded at convert time and never shipped (no licence); release/wizard.ps1 -Step nativedb",
+                     "_doc":  "alloc8or\u0027s native names, downloaded at convert time and never shipped (no licence); release/wizard.ps1 -Step nativedb",
                      "id":  "nativedb",
                      "url":  "https://raw.githubusercontent.com/alloc8or/gta5-nativedb-data/424fb51b089049a9fbcebcc641500b1d44d255b4/natives.json",
                      "size":  2778701,
@@ -125,7 +125,12 @@
                         },
     "engine_assets":  {
                           "_doc":  "Our own prebuilt binaries, published as release assets (no game data: Godot 4.7.2 + our patches, and our GDExtensions). release/make_engine_assets.ps1 packs them from a build and writes the hashes here. -EngineFrom \u003clocal zip\u003e or -FromSource instead of the download.",
-                          "engine":  "qc27",
+                          "engine":  "qc29",
+                          "editor":  "editor/Godot_v4.7.2-stable-qc24e_win64_console.exe",
+                          "shader_groups":  [
+                                                "117ddb73",
+                                                "d113974e"
+                                            ],
                           "godot":  "4.7.2-stable",
                           "patches":  [
                                           "0003",
@@ -146,30 +151,40 @@
                                           "0026",
                                           "0027",
                                           "0032",
-                                          "0033"
+                                          "0033",
+                                          "0034",
+                                          "0035"
                                       ],
-                          "asset":  "questcity-engine-qc27-4.7.2.zip",
-                          "url":  "https://github.com/wayfindervr-oss/OpenFive/releases/download/v0.1.0/questcity-engine-qc27-4.7.2.zip",
-                          "sha256":  "a68a96e42fe9fe07010ca891431b7f079e1f25f80db0c1c4cd91ed386a0fbf3a",
+                          "asset":  "questcity-engine-qc29-4.7.2.zip",
+                          "url":  "https://github.com/wayfindervr-oss/OpenFive/releases/download/v0.1.0/questcity-engine-qc29-4.7.2.zip",
+                          "sha256":  "e52ac7dce01eb1e08f635705cdc4c05118321c1e4fb3ce908a79a88ef924855e",
                           "contents":  {
+                                           "editor/Godot_v4.7.2-stable-qc24e_win64.exe":  {
+                                                                                              "size":  165441024,
+                                                                                              "sha256":  "04fe7ff90bcd5a03c595c47762e82e8c1b711f4ed2f743e0852177aa1f4757c7"
+                                                                                          },
+                                           "editor/Godot_v4.7.2-stable-qc24e_win64_console.exe":  {
+                                                                                                      "size":  301056,
+                                                                                                      "sha256":  "ba094e6f736a7d12a758e3293bc12bec15422d0bda86afd81f24d43e99486a4b"
+                                                                                                  },
                                            "templates/android_debug.apk":  {
-                                                                               "size":  30837586,
-                                                                               "sha256":  "7df6909e248ab82662cc28fa18246eba2c064b067d7fb3ebeb04dcc4bfade7dc"
+                                                                               "size":  30840054,
+                                                                               "sha256":  "cad9b57ae26536be44e04d82c41f7551ef448a254f807e0ebc5bd9e5e366fcf9"
                                                                            },
                                            "templates/android_release.apk":  {
-                                                                                 "size":  26380638,
-                                                                                 "sha256":  "4411be6cdac69372d2f66d367c8f7f812c19cb8c470b4f8d98e9444e821e7d76"
+                                                                                 "size":  26381462,
+                                                                                 "sha256":  "136e7570398314484bb11bbe3b8a3b9be13e3aa65632f00446ea9adaee0a414b"
                                                                              },
                                            "templates/android_source.zip":  {
-                                                                                "size":  50859356,
-                                                                                "sha256":  "0541c40ff4e50c802d05108f474637d05416d1da8b5edb16b163b901c5a2633e"
+                                                                                "size":  50854495,
+                                                                                "sha256":  "4c518f58d958c484a37b6c6eeed39cf04a2cc8879f9e7e8e4f3708caa4324089"
                                                                             },
                                            "templates/version.txt":  {
                                                                          "size":  14,
                                                                          "sha256":  "024ca961fa1c2d2143b679ff7277844eb75a52f728722cf381897feb18d0ae81"
                                                                      }
                                        },
-                          "contents_measured":  "the lead\u0027s _tools/godot_custom/qc27/templates, 2026-12-23",
+                          "contents_measured":  "the lead\u0027s _tools/godot_custom/qc29/templates and the qc24e editor, 2026-12-24",
                           "native":  {
                                          "_doc":  "built from this release\u0027s scripts/*/native sources",
                                          "scripts/script_vm/bin/libysc.android.template_release.arm64.so":  {

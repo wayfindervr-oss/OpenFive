@@ -305,8 +305,14 @@ func _build_header() -> void:
 	for i in tabs.size():
 		header.call_method("SET_MENU_ITEM_COLOUR", [float(i), col])
 
+## The menu this map is in is open (GameUi.show_pause). Closed, a changed map only stays marked and is drawn when the menu
+## opens: every blip that moved drew the whole map again behind the closed menu (12-24, headset: 45 ms a frame through
+## the re_chasethieves event, 50 -> 14 fps; twice a second in re_atmrobbery). QC_OLD_PAUSE_MAP_CLOSED=1: before.
+static var OLD_CLOSED := OS.get_environment("QC_OLD_PAUSE_MAP_CLOSED") == "1"
+var shown := true
+
 func _process(_d: float) -> void:
-	if _dirty:
+	if _dirty and (shown or OLD_CLOSED):
 		_dirty = false
 		_render_map()
 

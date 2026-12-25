@@ -115,7 +115,7 @@ static func tick(host, delta: float) -> void:
 		if float(tow["release_s"]) >= RELEASE_S:
 			detach(host, pv)
 	for h in host.entity_handles():
-		if not host.entity_state(h).has("tow"):
+		if not (host._state.get(h, {}) as Dictionary).has("tow"):
 			continue
 		var veh := towed_by(host, h)
 		if veh == 0:

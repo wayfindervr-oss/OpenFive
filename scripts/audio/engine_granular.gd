@@ -431,6 +431,95 @@ func _exit_tree() -> void:
 # ---------------------------------------------------------------------------
 # the synth thread (shared by every engine)
 
+## Long sessions, round 2 (12-24): who synthesises. Every registered engine did, wherever it was: six cars left behind
+## 7 km away cost the synth thread 280 ms of every second (~45 each on the headset), and six updates a frame here. Now
+## GtaAudio asks each 0.25 s: the player's own car, then the nearest running engines within HEAR_M (the players' own
+## max_distance: nothing is heard beyond it), ENGINES_MAX in all. The others fade out over 1 / FADE_PER_S and then cost
+## nothing until they are near again (no ignition then: they never stopped). QC_OLD_ENGINE_CAP=1: all of them.
+static var OLD_CAP := OS.get_environment("QC_OLD_ENGINE_CAP") == "1"
+const ENGINES_MAX := 4          ## the player's, the traffic's 2 (GtaAudio.TRAFFIC_ENGINES), the police's 1
+const HEAR_M := 120.0
+const HEAR_HYST_M := 8.0
+var allowed := true
+var _asleep := false            ## not allowed and faded out: nothing runs
+var _us0 := 0                   ## synth_us at the last minute line
+static var _gone_us := {}       ## "model" -> us of engines that went since the last minute line
+
+static func arbitrate(lp: Vector3, seated: Node = null) -> void:
+	if OLD_CAP:
+		return
+	var rows: Array = []
+	for e in _slist:   # (only this thread changes the list)
+		var host: Node = e.get_parent()
+		if not (host is Node3D) or not host.is_inside_tree():
+			continue
+		var d := 0.0 if host == seated else (host as Node3D).global_position.distance_to(lp)
+		var in_range: bool = d < (HEAR_M if e.allowed else HEAR_M - HEAR_HYST_M)
+		var fx: Node = host.get_node_or_null("VehicleSfx")
+		if fx != null:
+			fx.set("far", not in_range)
+		if not in_range:
+			e.allowed = false
+		elif host is GtaVehicle and not e._host_running(host):
+			e.allowed = true   # (off: costs nothing, takes no place; its shutdown sound plays out)
+		else:
+			rows.append([-1.0 if host == seated else d - (2.0 if e.allowed else 0.0), e])
+	rows.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	for i in rows.size():
+		rows[i][1].allowed = i < ENGINES_MAX
+
+func _host_running(v: GtaVehicle) -> bool:
+	return v.engine_running() or (npc and v.freeze and not v.wrecked())
+
+## Main thread: true while this engine has nothing to do (out of earshot or off, faded out and published silent).
+func _sleeping() -> bool:
+	var host := get_parent()
+	if OLD_CAP or log_rpm >= 0.0 or not (host is GtaVehicle):
+		return false
+	var on := _host_running(host)
+	if allowed:
+		if _asleep:
+			_asleep = false
+			_have_pos = false
+			_was_running = on   # (it ran, or stopped, unheard: no ignition, no shutdown now)
+			if on:
+				_start_transmission()
+		return not on and not _was_running and _fade <= 0.0 and rpm <= IDLE_RPM + 0.001 and _pub_silent
+	if not _asleep and _fade <= 0.0 and _pub_silent:
+		_asleep = true
+		if _trans != null:
+			if is_instance_valid(_trans):
+				_trans.queue_free()
+			_trans = null
+	return _asleep
+
+## Once a minute (VehicleUpkeep): the engines on the synth thread and what they cost there (its wall time: on a
+## crowded headset more than the CPU it used). `owner`: GtaVehicle -> String.
+static func minute_report(lp: Vector3, owner: Callable = Callable()) -> String:
+	var rows: Array = []
+	var sum := 0
+	var live := 0
+	for e in _slist:
+		var us: int = e.synth_us - e._us0
+		e._us0 = e.synth_us
+		sum += us
+		if not e._pub_silent:
+			live += 1
+		var host: Node = e.get_parent()
+		if us <= 0:
+			continue
+		var who: String = str(owner.call(host)) if owner.is_valid() and host is GtaVehicle else "-"
+		rows.append([us, "%s %s %.0f m" % [e.model, who, (host as Node3D).global_position.distance_to(lp) if host is Node3D else 0.0]])
+	for m in _gone_us:
+		sum += int(_gone_us[m])
+		rows.append([_gone_us[m], "%s (gone)" % m])
+	_gone_us.clear()
+	rows.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0])
+	var parts := PackedStringArray()
+	for r in rows.slice(0, 5):
+		parts.append("%.0f ms %s" % [int(r[0]) / 1000.0, r[1]])
+	return "[engines] %d synthesising of %d, %.0f ms in the last minute: %s" % [live, _slist.size(), sum / 1000.0, "; ".join(parts)]
+
 func _register() -> void:
 	if _registered:
 		return
@@ -452,6 +541,8 @@ func _unregister() -> void:
 	_registered = false
 	_slist_mtx.lock()   # waits for a pass in progress: after this the thread never touches this engine
 	_slist.erase(self)
+	if synth_us > _us0:
+		_gone_us[model] = int(_gone_us.get(model, 0)) + synth_us - _us0
 	var stop := _slist.is_empty()
 	if stop:
 		_srun = false
@@ -519,7 +610,7 @@ func update_state(dt: float) -> void:
 				_est_speed = lerpf(_est_speed, p.distance_to(_prev_pos) / dt, clampf(dt * 4.0, 0.0, 1.0))
 			_prev_pos = p
 			_have_pos = true
-			running = true
+			running = true if OLD_CAP else _host_running(v)   # (12-24: the traffic's; a player's car that is held is as it was)
 			gear = 0
 			if v.hd != null:
 				while gear < v.hd.gears - 1 and _est_speed > v.hd.gear_top_speed(gear) * 0.9:
@@ -553,7 +644,7 @@ func update_state(dt: float) -> void:
 	rpm = move_toward(rpm, target, (up if target > rpm else down) * dt)
 	throttle_smooth = move_toward(throttle_smooth, clampf(thr, 0.0, 1.0), THROTTLE_PER_S * dt)
 	_wobble_t += dt
-	_fade = move_toward(_fade, 1.0 if running else 0.0, FADE_PER_S * dt)
+	_fade = move_toward(_fade, 1.0 if running and allowed else 0.0, FADE_PER_S * dt)
 	if running and not _was_running:
 		_on_start()
 	elif not running and _was_running:
@@ -583,7 +674,7 @@ func update_state(dt: float) -> void:
 	_pub_hz = _hz
 	_pub_hz_idle = _hz_idle
 	_pub_limiter = limiter
-	_pub_silent = _fade <= 0.0 and not running
+	_pub_silent = _fade <= 0.0 and not (running and allowed)
 	_mtx.unlock()
 
 func _compute_gains(rev01: float, clutch: bool, wob: float) -> void:
@@ -639,7 +730,7 @@ func _compute_gains(rev01: float, clutch: bool, wob: float) -> void:
 # synthesis (the synth thread; synth / synth_split also run directly in tests)
 
 func _process(delta: float) -> void:
-	if _playback == null:
+	if _playback == null or _sleeping():
 		return
 	update_state(delta)
 

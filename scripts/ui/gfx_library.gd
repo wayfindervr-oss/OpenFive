@@ -34,18 +34,86 @@ static func movie(name: String) -> GfxMovieDef:
 	var key := name.to_lower().trim_suffix(".gfx").trim_suffix(".swf")
 	if _movies.has(key):
 		return _movies[key]
+	if _movie_task >= 0:
+		var pre := _take_movie(key)
+		if pre != null:
+			_movies[key] = pre
+			return pre
 	var path := "%s/movies/%s.json" % [root, key]
 	if not FileAccess.file_exists(path):
 		return _miss(_movies, key, null)
+	movie_parses += 1
+	_movies[key] = _parse_movie(path)
+	return _movies[key]
+
+## One movie's JSON as its definition, null when unreadable (no static state touched: any thread).
+static func _parse_movie(path: String) -> GfxMovieDef:
 	var d: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not (d is Dictionary):
 		push_error("gfx: bad movie json " + path)
-		_movies[key] = null
 		return null
 	var def := GfxMovieDef.new()
 	def.load_from(d)
-	_movies[key] = def
 	return def
+
+## (12-24) Movies parsed on a worker ahead of their first use (the pause menu's, during the load: its first opening read
+## six on the main thread, about a third of that frame). A movie asked for before the worker has it is parsed by its
+## caller as before, never waited for. QC_OLD_MOVIE_PRELOAD=1: none.
+static var OLD_MOVIE_PRELOAD := OS.get_environment("QC_OLD_MOVIE_PRELOAD") == "1"
+static var movie_parses := 0              ## (tests) movies parsed by their caller
+static var _movie_task := -1
+static var _movie_out: Dictionary = {}    ## key -> GfxMovieDef, written by the worker
+static var _movie_skip: Dictionary = {}   ## keys their caller parses meanwhile: the worker leaves them
+static var _movie_stop := false
+static var _movie_mutex := Mutex.new()
+
+static func preload_movies(names: Array) -> void:
+	if OLD_MOVIE_PRELOAD or _movie_task >= 0 or not data_present():
+		return
+	var keys := PackedStringArray()
+	for n: String in names:
+		if not _movies.has(n) and has_movie(n):
+			keys.append(n)
+	if keys.is_empty():
+		return
+	_movie_stop = false
+	_movie_task = WorkerThreadPool.add_task(_parse_movies.bind(keys, root), false, "gfx movies")
+
+static func _parse_movies(keys: PackedStringArray, from: String) -> void:
+	for key in keys:
+		_movie_mutex.lock()
+		var skip := _movie_skip.has(key)
+		_movie_mutex.unlock()
+		if _movie_stop:
+			return
+		if skip:
+			continue
+		var def := _parse_movie("%s/movies/%s.json" % [from, key])
+		_movie_mutex.lock()
+		if not _movie_skip.has(key):
+			_movie_out[key] = def
+		_movie_mutex.unlock()
+
+static func _take_movie(key: String) -> GfxMovieDef:
+	_movie_mutex.lock()
+	var def: GfxMovieDef = _movie_out.get(key)
+	_movie_out.erase(key)
+	_movie_skip[key] = true
+	_movie_mutex.unlock()
+	return def
+
+## The worker's end (shutdown, clear): it finishes the movie it is at, the parsed ones go into the cache.
+static func end_movie_preload() -> void:
+	if _movie_task < 0:
+		return
+	_movie_stop = true
+	WorkerThreadPool.wait_for_task_completion(_movie_task)
+	_movie_task = -1
+	for key: String in _movie_out:
+		if not _movies.has(key) and _movie_out[key] != null:
+			_movies[key] = _movie_out[key]
+	_movie_out.clear()
+	_movie_skip.clear()
 
 static func has_movie(name: String) -> bool:
 	var key := name.to_lower().trim_suffix(".gfx").trim_suffix(".swf")
@@ -244,6 +312,7 @@ static func file_texture(rel: String) -> Texture2D:
 	return tex
 
 static func clear() -> void:
+	end_movie_preload()
 	_present = false
 	_authoring.clear()
 	_fontmap.clear()

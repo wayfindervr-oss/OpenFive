@@ -111,6 +111,16 @@ func request(nm: String, _flags := 0) -> void:
 	data = CutsceneData.open(cut_name)
 	if data == null:
 		host.gap("cutscene", cut_name)
+	elif not OLD_PREFETCH:
+		data.prefetch(data.section_at(data.clip_start))
+
+## 12-24: the first section is read on a worker from the request on (the scripts ask seconds before the start); before,
+## START_CUTSCENE read and built it in its frame. loaded() answers as before. QC_OLD_CUT_PREFETCH=1: the old way.
+static var OLD_PREFETCH := OS.get_environment("QC_OLD_CUT_PREFETCH") == "1"
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE and data != null:
+		data.wait_all()   # (requested, never started: its worker may still be reading)
 
 func remove() -> void:
 	if state == State.PLAYING:

@@ -49,6 +49,7 @@ func _ready() -> void:
 	_build_hud()
 	_hook_hands.call_deferred()
 	_hook_prefs()
+	GfxLibrary.preload_movies(GfxPauseMenu.OPENING_MOVIES)
 	world_menu = load("res://scripts/world_menu/world_menu.gd").attach(self)
 
 ## The Display / Gamepad rows that apply at once (QuestPrefs hooks).
@@ -71,6 +72,7 @@ func _hook_prefs() -> void:
 ## script; a lambda released after its script locks the freed script's mutex (the Quest's FORTIFY abort
 ## "pthread_mutex_lock called on a destroyed mutex" when the app is closed).
 func _exit_tree() -> void:
+	GfxLibrary.end_movie_preload()
 	frontend_open = false
 	var prefs := QuestPrefs.get_prefs()
 	for p in ["PREF_DISPLAY_HUD", "PREF_RADAR_MODE", "PREF_SAFEZONE_SIZE", "PREF_FPS_LOOK_SENSITIVITY"]:
@@ -258,6 +260,8 @@ func show_pause(on: bool) -> void:
 		pause = pause_menu.map
 	if pause_panel != null:
 		pause_panel.visible = on
+		if pause != null:
+			pause.shown = on
 		if on and not pause_open and pause_menu != null and pause_menu.is_node_ready():
 			pause_menu.reopen()
 		pause_open = on

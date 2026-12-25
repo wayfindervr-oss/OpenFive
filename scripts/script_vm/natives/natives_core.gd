@@ -80,9 +80,10 @@ static func _entities(vm, host) -> void:
 			return 0
 		var st: Dictionary = host.entity_state(h)
 		return 1 if bool(st.get("mission", not st.get("ambient", false))) else 0)
-	vm.register("SET_ENTITY_AS_MISSION_ENTITY", func(v, _t, a: Array) -> Variant:
+	vm.register("SET_ENTITY_AS_MISSION_ENTITY", func(v, t, a: Array) -> Variant:
 		if host.entity(v.as_int(a[0])) != null:
 			host.entity_state(v.as_int(a[0]))["mission"] = true
+			host.own(v.as_int(a[0]), t)   # (the claiming script's from now on)
 		return null)
 	var release := func(v, t, a: Array) -> Variant:
 		var h: int = v.as_int(v.load_ptr(t, a[0]))

@@ -639,6 +639,16 @@ func _fire(r: Dictionary, listener_gta: Vector3, rh: String = "", wait := false)
 	var voices: Array = vv
 	if voices.is_empty():
 		return true
+	if not Graph.OLD_LOOPS:
+		# (12-24) a rule whose sound picks between loops and one-shots (36 of the game's) was judged by one roll
+		# (_is_bed): rolled as a one-shot, each loop it fired later stayed for ever, until MAX_VOICES of them silenced
+		# every other one-shot (the long play: 12 of 12 after 9 min). A loop makes the rule a bed from here on: one
+		# instance, gone with its zone; one under an envelope lives as long as that. QC_OLD_ONE_SHOT_LOOPS=1: as before
+		for v in voices:
+			if not Voice.end_loop(v):
+				if not rh.is_empty():
+					_bed_kind[rh] = true
+				return true
 	var pos := listener_gta
 	var rp: Array = r["position"]
 	if absf(float(rp[0])) + absf(float(rp[1])) > 0.01:
@@ -659,6 +669,9 @@ func _fire(r: Dictionary, listener_gta: Vector3, rh: String = "", wait := false)
 			# 10 m reference left the Sandy crickets +15..20 dB over the game's 4-12 kHz.
 			pl.unit_size = ROLLOFF_REF_M * float(v.get("rolloff", 1.0))
 			made.append(pl)
+			if bool(v["loop"]) and v.has("life_s"):
+				pl.tree_exiting.connect(func() -> void: _voices -= 1)
+				Voice.time_loop(pl, v)
 		var inf: Dictionary = Bank.info(v["file"])
 		longest = maxf(longest, float(inf.get("samples", 0)) / maxf(float(inf.get("rate", 48000)), 1.0) + float(v.get("delay_s", 0.0)))
 	Twin.attach_all(made)

@@ -224,6 +224,11 @@ func look_forward() -> Vector3:
 var frozen := false
 
 func _physics_process(delta: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_physics_step(delta)
+	FrameProbe.add("player.physics", Time.get_ticks_usec() - t0)
+
+func _physics_step(delta: float) -> void:
 	if frozen:
 		velocity = Vector3.ZERO
 		return

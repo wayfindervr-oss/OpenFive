@@ -50,13 +50,14 @@ func _run() -> void:
 	check(waited < 2000, "%s is in after %d frames" % [model, waited])
 	var ped := ScriptPed.new()
 	ped.setup(model)
-	ped.position = Vector3(0, 0, -120)
+	ped.position = Vector3(0, 0, -5)
 	root.add_child(ped)
 	check(ped.built and ped.lod == "high", "built at the high LOD")
 	var c: int = pk[1]
 	var d: int = pk[2]
 	var part := ScriptPed.outfit_parts(model, {c: [d, 0, 0]}, "high", c)
 	check(part.size() == 1 and not ScriptPed._parts.has(part[0]), "drawable %d of slot %d is not in yet" % [d, c])
+	ped.position = Vector3(0, 0, -120)   # (12-24: a ped made this far away is built low at once: test_small_freezes_1224)
 	var parsed := ScriptPed.sync_parses
 	var before: Array = ped.part_meshes.get(c, []).duplicate()
 	ped.set_component(c, d, 0)

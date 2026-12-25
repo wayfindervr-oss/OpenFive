@@ -499,10 +499,12 @@ static func advance(host, delta: float) -> void:
 	PedEvents.advance(host, delta)
 	_track_speeds(host, delta)
 	_player_climb_input(host)
-	for ch in host._state.keys():
-		if host._state[ch].has("climb"):
+	for ch in host.active_handles():
+		if host._state.has(ch) and host._state[ch].has("climb"):
 			_advance_climb(host, ch, host._state[ch], delta)
-	for h in host._state.keys():
+	for h in host.active_handles():
+		if not host._state.has(h):
+			continue
 		var st: Dictionary = host._state[h]
 		if PedEvents.reacting(st):
 			# missions round 28: a seated ped still rides along (trevor1's Wade, reacting to the trailer park's gunfire in
@@ -1283,9 +1285,9 @@ static func _player_climb_input(host) -> void:
 static func _track_speeds(host, delta: float) -> void:
 	if delta <= 0.0:
 		return
-	for h in host._state.keys():
+	for h in host.active_handles():
 		var n: Node3D = host.entity(h)
-		if n == null:
+		if n == null or not host._state.has(h):
 			continue
 		var st: Dictionary = host._state[h]
 		var p := NativesWorld.gpos(n)

@@ -31,6 +31,13 @@ const PASS_THROUGH := ["WrapperSound", "EnvelopeSound", "VariableCurveSound", "V
 ## * the header pan (degrees, 0 = ahead, 90 = right) of a 2D voice pans it (the guns' stereo pairs:
 ##   315 / 45 = left / right).
 static var one_shot := false
+## Long sessions, round 2 (12-24): a continuous synth (ModularSynthSound, rendered as a loop) under an envelope came
+## back without the envelope's life, so nothing ever ended it: every bullet into grass, sand, soil, gravel, leaves ...
+## (20 materials) left a looping AudioStreamPlayer3D under Main for the rest of the session, 58 a gunfight of the long
+## play, each panned every physics tick and mixed every audio step. Now it carries the life like a wave does, and one
+## with no life is dropped like a wave's loop. Outside the one-shot mode a loop's envelope life goes along as "env_s" /
+## "env_rel", for a play that was not asked to loop (GtaSoundVoice.end_loop). QC_OLD_ONE_SHOT_LOOPS=1: as before.
+static var OLD_LOOPS := OS.get_environment("QC_OLD_ONE_SHOT_LOOPS") == "1"
 const ALL_CHILDREN := ["MultitrackSound", "CollapsingStereoSound", "StreamingSound"]
 const FIRST_CHILD := ["SequentialSound", "SwitchSound", "IfSound", "CrossfadeSound", "SequentialOverlapSound"]
 
@@ -83,6 +90,9 @@ static func resolve(sounds: Dictionary, h: Variant, rng: RandomNumberGenerator, 
 		if vars.has("_life"):
 			leaf["life_s"] = float(vars["_life"])
 			leaf["rel_s"] = float(vars.get("_rel", 0.05))
+		if loop and vars.has("_env"):
+			leaf["env_s"] = float(vars["_env"])
+			leaf["env_rel"] = float(vars.get("_env_rel", 0.05))
 		if vars.has("_pan"):
 			leaf["pan"] = float(vars["_pan"])
 		return [leaf]
@@ -110,13 +120,22 @@ static func resolve(sounds: Dictionary, h: Variant, rng: RandomNumberGenerator, 
 			return []
 		var bank2 := preload("res://scripts/audio/gta_audio_bank.gd")
 		var looped: bool = loop or bool(s.get("loops", false))
+		if one_shot and looped and not vars.has("_life") and not OLD_LOOPS:
+			return []
 		if OS.has_environment("QC_SYNTH_NO_HPF"):
 			hpf = 0.0
-		return [{"file": String(files[rng.randi() % files.size()]),
+		var syn := {"file": String(files[rng.randi() % files.size()]),
 			"volume_db": vol_db + float(s.get("gain_db", 0.0)) + bank2.category_db(cat if cat != 0 else bank2.joaat("base")),
 			"category": cat, "lpf": lpf, "hpf": hpf, "pitch_scale": pow(2.0, cents / 1200.0), "delay_s": delay_s,
 			"loop": looped, "rand_start": looped, "synth": true, "rolloff": float(vars.get("_vcs", 100.0)) / 100.0,
-			"reverb": _reverb(vars)}]
+			"reverb": _reverb(vars)}
+		if vars.has("_life") and not OLD_LOOPS:
+			syn["life_s"] = float(vars["_life"])
+			syn["rel_s"] = float(vars.get("_rel", 0.05))
+		if looped and vars.has("_env"):
+			syn["env_s"] = float(vars["_env"])
+			syn["env_rel"] = float(vars.get("_env_rel", 0.05))
+		return [syn]
 	if t == "RandomizedSound":
 		var w: Array = s.get("weights", [])
 		var total := 0.0
@@ -128,6 +147,12 @@ static func resolve(sounds: Dictionary, h: Variant, rng: RandomNumberGenerator, 
 			if r <= 0.0:
 				return resolve(sounds, kids[i], rng, depth + 1, vol_db, cents, delay_s, loop, cat, lpf, hpf, vars)
 		return resolve(sounds, kids.back(), rng, depth + 1, vol_db, cents, delay_s, loop, cat, lpf, hpf, vars) if not kids.is_empty() else []
+	if not one_shot and not OLD_LOOPS and t == "EnvelopeSound" and float(s.get("hold", -1)) >= 0.0 and float(s.get("release", -1)) >= 0.0:
+		var env := (float(s.get("attack", 0)) + float(s.get("decay", 0)) + float(s["hold"]) + float(s["release"])) / 1000.0
+		if not vars.has("_env") or env < float(vars["_env"]):
+			vars = vars.duplicate()
+			vars["_env"] = env
+			vars["_env_rel"] = float(s["release"]) / 1000.0
 	if one_shot and t == "EnvelopeSound" and not kids.is_empty():
 		var hold := float(s.get("hold", -1))
 		var rel := float(s.get("release", -1))

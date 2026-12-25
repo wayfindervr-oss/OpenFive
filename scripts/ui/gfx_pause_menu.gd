@@ -147,6 +147,11 @@ var external_log: Array = []
 var _pref_ids: Dictionary = {}   # uniqueID -> pref
 var _ready_done := false
 
+## The movies the menu's first opening loads (this one, its shared components, GfxPauseMap's header and buttons): GameUi
+## has them parsed on a worker during the load (12-24; the tabs' pages, 8-19 ms each on the desktop, stay with their tabs).
+const OPENING_MOVIES := ["pause_menu_sp_content", "pause_menu_shared_components", "pause_menu_shared_components_02",
+	"pause_menu_shared_components_03", "pause_menu_header", "pause_menu_instructional_buttons"]
+
 func _init() -> void:
 	data = PauseMenuXml.get_data()
 	prefs = QuestPrefs.get_prefs()

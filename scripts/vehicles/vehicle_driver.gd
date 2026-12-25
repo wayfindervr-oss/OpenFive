@@ -27,6 +27,7 @@ const VehicleHeadlight := preload("res://scripts/vehicles/vehicle_headlight.gd")
 const BoatBoarding := preload("res://scripts/vehicles/boat_boarding.gd")   ## boats round 11-04 (no class_name: preloaded)
 const BoatDeckScript := preload("res://scripts/vehicles/boat_deck.gd")     ## boats round 2 (11-05)
 const VehicleDoorsScript := preload("res://scripts/vehicles/vehicle_doors.gd")   ## doors round 11-30
+const VehicleUpkeepScript := preload("res://scripts/vehicles/vehicle_upkeep.gd")   ## (12-24)
 const VehButtons := preload("res://scripts/player/veh_buttons.gd")   ## controls round 12-01
 signal entered(vehicle: GtaVehicle)
 signal exited(vehicle: GtaVehicle)
@@ -39,6 +40,7 @@ const RIM_REACH := 0.1
 
 var player: Node3D            ## the Player rig (head, origin, left_hand, right_hand)
 var vehicles: Array[GtaVehicle] = []
+var upkeep: VehicleUpkeepScript   ## (12-24) the cars the player left, and the vehicles' minute line
 var current: GtaVehicle
 ## the live dashboard of the vehicle we sit in (VehicleDials)
 var _dials: VehicleDials
@@ -74,6 +76,10 @@ func _ready() -> void:
 	pumps.name = "RealismPumps"
 	pumps.driver = self
 	add_child(pumps)
+	upkeep = VehicleUpkeepScript.new()
+	upkeep.name = "VehicleUpkeep"
+	upkeep.driver = self
+	add_child(upkeep)
 	if not _old_1111:
 		var it := InputTick.new()
 		it.name = "InputTick"
@@ -490,7 +496,9 @@ func enter_vehicle(v: GtaVehicle, instant := false) -> void:
 		ea.call("prepare_sound", "door_close")
 	# main-thread round 11-10: the player's car has its breakable parts cut on a worker now (before, at its first hit:
 	# a part breaking in that hit waited for the cut on the main thread). QC_OLD_PART_WAIT=1: at the first hit.
-	if is_instance_valid(v) and v.model != null and not GtaVehicle._env_flag("QC_OLD_PART_WAIT"):
+	# (12-24: started below, once the traffic has let go of the car: GtaVehicleModel.OLD_PART_COLLECT)
+	var cut: bool = is_instance_valid(v) and v.model != null and not GtaVehicle._env_flag("QC_OLD_PART_WAIT")
+	if cut and GtaVehicleModel.OLD_PART_COLLECT:
 		v.model.prewarm_parts()
 	# boats round 11-04: aboard from the water / a pier with the boat's own clips (BoatBoarding)
 	var boat_plan := {} if instant else boat_entry_plan(v)
@@ -514,6 +522,8 @@ func enter_vehicle(v: GtaVehicle, instant := false) -> void:
 		ctl.player_took(v)
 		VehicleJackScript.start_at = VehicleJackScript.JACK_SKIP
 	tl = _lap("driver.enter.took", tl)
+	if cut:
+		v.model.prewarm_parts()
 	if v.is_bike:
 		right_bike(v)
 	v.wait_for_ground = false

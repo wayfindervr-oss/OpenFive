@@ -198,10 +198,27 @@ static func _place(host, child: int) -> void:
 
 ## Each frame: the animated bones (EntityBones.tick), then every attached entity at its parent's bone, parents first.
 static func tick(host, _delta: float) -> void:
-	EntityBones.tick(host)
+	if host.OLD_HANDLES:
+		EntityBones.tick(host)
 	var done := {}
-	for h in host.entity_handles():
-		_tick_one(host, h, done, 0)
+	if host.OLD_HANDLES:
+		for h in host.entity_handles():
+			_tick_one(host, h, done, 0)
+		return
+	# (12-24) one pass over the states for both: only what plays a clip or holds an attachment (its parents by _tick_one)
+	var clips := []
+	var held := []
+	for h in host._state:
+		var st: Dictionary = host._state[h]
+		if st.has("anim"):
+			clips.push_back(h)
+		if st.has("attach"):
+			held.push_back(h)
+	if not clips.is_empty():
+		EntityBones.tick(host, clips)
+	for h in held:
+		if host._entities.has(h):
+			_tick_one(host, h, done, 0)
 
 static func _tick_one(host, h: int, done: Dictionary, depth: int) -> void:
 	if done.has(h) or depth > 32:

@@ -25,9 +25,11 @@ var clip_start := 0.0
 var _starts := PackedFloat32Array()
 var _cache := {}  # section n -> Dictionary
 var _order: Array = []  # LRU of cached sections
-var _pending := {}  # n -> WorkerThreadPool task id
+var _pending := {}  # n -> [WorkerThreadPool task id, job {"taken": whether someone has begun to load it}]
 var _results := {}  # n -> Dictionary (filled by worker tasks)
 var _lock := Mutex.new()
+static var _left: Array[int] = []     ## tasks nobody waits for (their job was taken here): collected once they have run
+static var caller_loads := 0          ## (tests) sections read by the caller of section(), not on a worker
 
 static func exists(cut_name: String) -> bool:
 	return FileAccess.file_exists(ROOT.path_join(cut_name.to_lower()).path_join("scene.json"))
@@ -69,7 +71,8 @@ func camera_cuts() -> PackedFloat32Array:
 	out.sort()
 	return out
 
-## The section's clips, loading it now if needed (waits for a pending prefetch).
+## The section's clips, loading it now if needed (waits for a prefetch that has begun; one still in the pool's queue is
+## read here instead: 12-24, that queue can be seconds long on the headset while the world streams).
 func section(n: int) -> Dictionary:
 	if n < 0 or n >= _starts.size():
 		return {}
@@ -77,16 +80,19 @@ func section(n: int) -> Dictionary:
 		_order.erase(n)
 		_order.push_back(n)
 		return _cache[n]
-	var task: int = _pending.get(n, -1)
+	var p: Array = _pending.get(n, [])
 	var sec: Dictionary
-	if task >= 0:
-		FrameProbe.wait_task(task, "cutscene_data")
-		_pending.erase(n)
+	_pending.erase(n)
+	if not p.is_empty() and not _take(p[1]):
+		FrameProbe.wait_task(p[0], "cutscene_data")
 		_lock.lock()
 		sec = _results.get(n, {})
 		_results.erase(n)
 		_lock.unlock()
 	else:
+		if not p.is_empty():
+			_left.append(p[0])
+		caller_loads += 1
 		sec = load_section(n)
 	_cache[n] = sec
 	_order.push_back(n)
@@ -98,17 +104,40 @@ func section(n: int) -> Dictionary:
 func prefetch(n: int) -> void:
 	if n < 0 or n >= _starts.size() or _cache.has(n) or _pending.has(n):
 		return
-	_pending[n] = LoaderWatch.add_task(func() -> void:
+	_reap()
+	var job := {"taken": false}
+	_pending[n] = [LoaderWatch.add_task(func() -> void:
+		if not _take(job):
+			return
 		var s := load_section(n)
 		_lock.lock()
 		_results[n] = s
-		_lock.unlock())
+		_lock.unlock()), job]
 
-## Waits for the section loads still running on worker threads (before the data is dropped).
+## True for the first to ask: that one loads the section.
+func _take(job: Dictionary) -> bool:
+	_lock.lock()
+	var mine := not bool(job["taken"])
+	job["taken"] = true
+	_lock.unlock()
+	return mine
+
+static func _reap() -> void:
+	for i in range(_left.size() - 1, -1, -1):
+		if WorkerThreadPool.is_task_completed(_left[i]):
+			WorkerThreadPool.wait_for_task_completion(_left[i])
+			_left.remove_at(i)
+
+## Waits for the section loads still running on worker threads (before the data is dropped); the queued ones are let go.
 func wait_all() -> void:
 	for n in _pending.keys():
-		FrameProbe.wait_task(_pending[n], "cutscene_data")
+		var p: Array = _pending[n]
+		if _take(p[1]):
+			_left.append(p[0])
+		else:
+			FrameProbe.wait_task(p[0], "cutscene_data")
 	_pending.clear()
+	_reap()
 
 ## Reads and builds one section: {"length", "clips": {id: {"anim": Animation (bone tracks) or null,
 ## "mover": [times, PackedVector3Array, rot keys], "cam": {...}, "floats": {track: [times, values]}}}}.

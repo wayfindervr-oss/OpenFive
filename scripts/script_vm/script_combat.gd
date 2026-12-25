@@ -316,7 +316,9 @@ func tick(delta: float) -> void:
 		_died(ph, 0, 0)  # killed by something outside the scripts (police, a fall, a crash)
 	if not _arm_wait.is_empty():
 		_arm_step()
-	for h in host._state.keys():
+	for h in host.active_handles():
+		if not host._state.has(h):
+			continue
 		var st: Dictionary = host._state[h]
 		if not st.has("combat"):
 			continue

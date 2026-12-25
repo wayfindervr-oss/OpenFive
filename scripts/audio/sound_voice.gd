@@ -34,6 +34,8 @@ static func play(sounds: Dictionary, h: String, parent: Node, at: Variant = null
 			continue   # one-shot SFX: an inaudible layer (the silent wrappers at -100 dB) costs a voice for nothing
 		if loop:
 			v["loop"] = true
+		elif not end_loop(v):
+			continue
 		var p := _voice(v, parent, at, extra_db, unit_size, group)
 		if p != null:
 			if v.get("synth", false):
@@ -41,6 +43,25 @@ static func play(sounds: Dictionary, h: String, parent: Node, at: Variant = null
 			out.append(p)
 	Twin.attach_all(out)
 	return out
+
+## (12-24) A play that was not asked to loop has nobody to stop it (every such caller lets its players go): a voice the
+## graph loops all the same (a prop's or a body's impact under an envelope, the respawn's Whoosh) lives as long as its
+## envelope; false = it has none and is not played (as in the one-shot mode). QC_OLD_ONE_SHOT_LOOPS=1: for ever.
+static func end_loop(v: Dictionary) -> bool:
+	if Graph.OLD_LOOPS or not bool(v["loop"]) or v.has("life_s"):
+		return true
+	if not v.has("env_s"):
+		return false
+	v["life_s"] = v["env_s"]
+	v["rel_s"] = v.get("env_rel", 0.05)
+	return true
+
+## The ticker ends and frees the looping player `p` after the voice's life. (The ticker comes with the pool, which
+## clears the list as it is made: a loop started before any pooled voice was never ended.)
+static func time_loop(p: Node, v: Dictionary) -> void:
+	if not Graph.OLD_LOOPS:
+		_ensure_pool(p)
+	_time_voice(p, v)
 
 ## Marks a looping player for the twin-loop controller (its pair, its length, its source voice).
 static func twin_meta(p: Node, v: Dictionary, voice: Node = null) -> void:
@@ -332,6 +353,8 @@ static func _voice(v: Dictionary, parent: Node, at: Variant, extra_db: float, un
 		voice.play(off, float(v.get("delay_s", 0.0)))
 		if looping:
 			twin_meta(p, v, voice)
+			if v.has("life_s") and not Graph.OLD_LOOPS:
+				time_loop(p, v)
 		return p
 	var s := Bank.stream(file)
 	if s == null:
@@ -362,7 +385,7 @@ static func _voice(v: Dictionary, parent: Node, at: Variant, extra_db: float, un
 	if looping:
 		twin_meta(p, v)
 	if v.has("life_s"):
-		_time_voice(p, v)   # an enveloped loop (one-shot SFX): ended and freed by the ticker
+		time_loop(p, v)   # an enveloped loop (one-shot SFX): ended and freed by the ticker
 	return p
 
 ## Sets a looping voice set's level (dB over each voice's own) and pitch (a factor on each voice's

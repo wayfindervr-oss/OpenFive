@@ -746,9 +746,118 @@ func _setup_rest() -> void:
 			w["zero"] = -x_mean
 			w["rest"] = x - x_mean
 
+## (12-24) the step's cost as a section of its own, and how many vehicles stepped (ScriptHost's minute line)
+static var stepped := 0
+
 func _physics_process(dt: float) -> void:
 	if not _ready_physics:
 		return
+	if kind == "train" and not wait_for_ground and not smooth_visual and not OLD_REST:
+		return   # (carried along its track: 7-11 carriages, each a counted and timed step with nothing in it)
+	if resting:
+		if _still_resting():
+			return
+		wake()
+	var t0 := Time.get_ticks_usec()
+	stepped += 1
+	steps += 1
+	_physics_step(dt)
+	if not OLD_REST:
+		_rest_tick(dt)
+	FrameProbe.add("veh.physics", Time.get_ticks_usec() - t0)
+
+## Long sessions, round 2 (12-24): a vehicle nobody drives comes to rest. Every car the player had left (and every parked
+## script car) went on with its whole step, wheel rays and tyre forces 72 times a second, for the rest of the session,
+## 7 km away too, where the ground under it had streamed out and it fell without end: 33k steps a minute after 30 min.
+## Standing still for REST_S with nobody at the controls it sleeps (the physics server's own sleep: a contact, an
+## impulse or a new velocity wakes it) and its step is one comparison. Vehicles with a controller (traffic, police,
+## air traffic) are left to it: they freeze their own. Where the ground is gone it goes back to where it last stood.
+## QC_OLD_VEHICLE_REST=1: always stepping, as before.
+static var OLD_REST := OS.get_environment("QC_OLD_VEHICLE_REST") == "1"
+const REST_S := 2.0
+const REST_V := 0.08          ## m/s
+const REST_W := 0.08          ## rad/s
+const HELD_K := 3.0
+const LOST_FALL_V := 1.0      ## m/s downwards with no wheel on anything: is the ground still there?
+## (p: Vector3) -> bool: the collision at p is streamed in (VehicleDriver sets it from the world's streamer)
+static var ground_ready := Callable()
+var resting := false
+var steps := 0                ## this vehicle's physics steps (VehicleUpkeep's minute line)
+## left with the handbrake on and (nearly) stopped: held on every wheel. The handbrake alone (the rear axle's share of
+## fHandBrakeForce) let the heavy ones roll off on a street's slope (Pounder, Phantom at 6 deg; Mule, Rhino, Caddy at
+## 12: probe_vehicle_rest), never at rest. INFERRED: the game's empty vehicles stand on a hill.
+var _parked_hold := false
+const PARK_V := 0.5           ## m/s
+var _rest_t := 0.0
+var _rest_xf := Transform3D()
+var _calm_at := Vector3.INF
+var _stood_xf := Transform3D()
+var _stood := false
+
+## Nobody drives it and nothing else moves it.
+func unattended() -> bool:
+	return not rider and controller == null and throttle <= 0.01 and brake <= 0.05 and not hold_still and absf(steer) < 0.01
+
+func _still_resting() -> bool:
+	return (sleeping or freeze) and unattended() and not wait_for_ground and global_transform.is_equal_approx(_rest_xf)
+
+func wake() -> void:
+	if not resting:
+		return
+	resting = false
+	_parked_hold = false
+	can_sleep = false
+	if not freeze:
+		sleeping = false
+	_rest_t = 0.0
+	_calm_at = Vector3.INF
+
+func _go_rest() -> void:
+	resting = true
+	speed = 0.0
+	rev_frac = 0.0
+	if not freeze:
+		linear_velocity = Vector3.ZERO
+		angular_velocity = Vector3.ZERO
+		can_sleep = true
+		sleeping = true
+	_rest_xf = global_transform
+
+func _rest_tick(dt: float) -> void:
+	_parked_hold = handbrake and not rider and controller == null and kind != "bike" and throttle <= 0.01 \
+		and linear_velocity.length() < PARK_V and not is_bike
+	if wait_for_ground or not unattended() or not (kind in ["car", "bike", "heli", "plane"]):
+		_rest_t = 0.0
+		return
+	var on := 0
+	for w in wheels:
+		if w["contact"]:
+			on += 1
+	if on >= 3 or (on >= 2 and wheels.size() < 4):
+		_stood = true
+		_stood_xf = global_transform
+	elif on == 0 and not freeze and linear_velocity.y < -LOST_FALL_V and ground_ready.is_valid() \
+			and not bool(ground_ready.call(global_position)):
+		if _stood:
+			global_transform = _stood_xf
+			force_update_transform()   # (to the server now: later it would wake the body again)
+		_go_rest()
+		return
+	var p := global_position
+	var lying := wrecked() or (is_bike and knocked_down)   # (a wreck, a bike on its side: as it lies)
+	# (held on its brakes the lightest ones tremble at up to 0.1 m/s without going anywhere: the drift check is the test)
+	var k := HELD_K if _parked_hold else 1.0
+	var calm := linear_velocity.length() < REST_V * k and angular_velocity.length() < REST_W * k and p.distance_to(_calm_at) < REST_V * REST_S \
+		and (lying or ((freeze or on >= 2) and global_basis.y.y > 0.7)) and (water_t <= 0.0 or drowned) and rotor_spin < 0.01
+	if not calm:
+		_rest_t = 0.0
+		_calm_at = p
+		return
+	_rest_t += dt
+	if _rest_t >= REST_S:
+		_go_rest()
+
+func _physics_step(dt: float) -> void:
 	_xf_prev = global_transform
 	# this step's starting velocities (whatever set them: a script, a teleport, the traffic's hand-over), for the
 	# depenetration-kick guard in _integrate_forces
@@ -1747,7 +1856,7 @@ var drowned := false
 var water_t := 0.0
 
 func _brake_input() -> float:
-	if hold_still:
+	if hold_still or _parked_hold:
 		return 1.0
 	if kind == "plane" and VehicleDynamics.fit_on(self, "PLANE"):
 		return 0.0   # (flying and boating fit 11-12: the player's plane brakes and backs up in VehicleDynamics._plane_fit)

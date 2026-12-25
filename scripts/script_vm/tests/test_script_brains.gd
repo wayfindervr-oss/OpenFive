@@ -35,6 +35,9 @@ func _running(nm: String) -> bool:
 			return true
 	return false
 
+func _count(nm: String) -> int:
+	return host.thread_rows().filter(func(r: Array) -> bool: return String(r[1]).to_lower() == nm and int(r[2]) != 3).size()
+
 func _go(at: Vector3, frames: int) -> void:
 	NativesWorld.set_gpos(host.player, NativesWorld.to_godot(at.x, at.y, at.z))
 	for i in frames:
@@ -73,6 +76,15 @@ func _run() -> void:
 		_go(Vector3(-3000.0, -3000.0, 2.0), 300)  # out at sea, no ATM within range
 		# informational: atm_trigger's out-of-range path (0x73C) resets its state rather than ending (open)
 		print("[test_script_brains] info: atm_trigger still running after leaving: %s" % str(_running("atm_trigger")))
+	# (12-24) office laptops passed on the way: their script only ends when its laptop is gone (the user's session kept 10)
+	_go(Vector3(-1057.0, -244.0, 44.0), 120)
+	var n0 := _count("laptop_trigger")
+	_check(n0 > 1, "the laptops' scripts started (%d)" % n0)
+	_go(Vector3(-3000.0, -3000.0, 2.0), 120)
+	_check(_count("laptop_trigger") == 0, "none left once the player is far away (%d)" % _count("laptop_trigger"))
+	_go(Vector3(-1057.0, -244.0, 44.0), 120)
+	_check(_count("laptop_trigger") > 1, "back there they start again (%d)" % _count("laptop_trigger"))
+	_go(Vector3(-3000.0, -3000.0, 2.0), 120)
 	# a vending machine
 	var vend := []
 	for m in VENDING:

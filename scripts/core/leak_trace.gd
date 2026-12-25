@@ -170,3 +170,72 @@ static func static_growth(prev: Dictionary, now: Dictionary, top: int = 20) -> S
 	for k in big.slice(0, top):
 		bp.append("%s %d" % [k, int(now[k])])
 	return "grew: %s; largest: %s" % [", ".join(parts) if not parts.is_empty() else "none", ", ".join(bp)]
+
+## Long play round (12-24): what the tree under `root` is made of: {kind: nodes}, a node with a script by its file, any
+## other by its class and the nearest scripted ancestor's file ("AudioStreamPlayer3D<engine_granular.gd"), so the parts
+## one thing leaves behind add up under its name; "+physics" / "+process" count the nodes stepped every tick / frame
+## (the engine's own internal steps too: a playing AudioStreamPlayer3D pans itself every physics tick).
+## `ticked` (optional) is filled with the kinds behind "+physics".
+static func tree_counts(root: Node, ticked := {}) -> Dictionary:
+	var out := {"+physics": 0, "+process": 0, "+voices": 0}
+	var todo: Array = [[root, "-"]]
+	while not todo.is_empty():
+		var e: Array = todo.pop_back()
+		var n: Node = e[0]
+		var owner_file: String = e[1]
+		var s: Script = n.get_script() as Script
+		var k := ""
+		if s != null:
+			owner_file = s.resource_path.get_file() if s.resource_path != "" else "(inner class of %s)" % owner_file
+			k = owner_file
+		else:
+			k = "%s<%s" % [n.get_class(), owner_file]
+		out[k] = int(out.get(k, 0)) + 1
+		if n.can_process():
+			if n.is_physics_processing() or n.is_physics_processing_internal():
+				out["+physics"] += 1
+				ticked[k] = int(ticked.get(k, 0)) + 1
+			if n.is_processing() or n.is_processing_internal():
+				out["+process"] += 1
+		if (n is AudioStreamPlayer3D and (n as AudioStreamPlayer3D).playing) or (n is AudioStreamPlayer and (n as AudioStreamPlayer).playing):
+			out["+voices"] += 1
+		for c in n.get_children(true):
+			todo.append([c, owner_file])
+	return out
+
+## The `top` kinds that grew most from `prev` to `now` (tree_counts), "kind +n (now)", largest first; "none" if nothing.
+static func growth(prev: Dictionary, now: Dictionary, top := 15) -> String:
+	var grew: Array = []
+	for k in now:
+		var d := int(now[k]) - int(prev.get(k, 0))
+		if d > 0 and not String(k).begins_with("+"):
+			grew.append([d, k])
+	grew.sort_custom(func(a: Array, b: Array) -> bool: return a[0] > b[0] or (a[0] == b[0] and String(a[1]) < String(b[1])))
+	var parts := PackedStringArray()
+	for e in grew.slice(0, top):
+		parts.append("%s +%d (%d)" % [e[1], e[0], int(now[e[1]])])
+	return ", ".join(parts) if not parts.is_empty() else "none"
+
+static func largest(now: Dictionary, top := 15) -> String:
+	var keys := now.keys().filter(func(k: Variant) -> bool: return not String(k).begins_with("+"))
+	keys.sort_custom(func(a: Variant, b: Variant) -> bool: return int(now[a]) > int(now[b]))
+	var parts := PackedStringArray()
+	for k in keys.slice(0, top):
+		parts.append("%s %d" % [k, int(now[k])])
+	return ", ".join(parts)
+
+## Connections of the signals that outlive what connects to them (SceneTree's, the root window's, `more`'s nodes'):
+## {"tree.process_frame": n, ...}; one that rises each round is a listener nobody disconnects.
+static func connection_counts(tree: SceneTree, more: Array = []) -> Dictionary:
+	var out := {}
+	var objs: Array = [["tree", tree], ["root", tree.root]]
+	for n in more:
+		if n is Node and is_instance_valid(n):
+			objs.append([String((n as Node).name), n])
+	for o in objs:
+		var ob: Object = o[1]
+		for sg in ob.get_signal_list():
+			var c := ob.get_signal_connection_list(sg["name"]).size()
+			if c > 0:
+				out["%s.%s" % [o[0], sg["name"]]] = c
+	return out

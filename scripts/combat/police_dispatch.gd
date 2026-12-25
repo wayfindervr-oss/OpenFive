@@ -79,6 +79,7 @@ class Unit:
 	var tyres: PoliceTyres
 	var v_prev := 0.0          ## (the riders' heavy_brake: the car's deceleration)
 	var decel := 0.0
+	var gun_t := 0.0           ## the next look at whether its officers' gun is still in (_gun_ahead)
 
 var player: Node3D
 var wanted: Wanted
@@ -190,6 +191,8 @@ func _delay() -> float:
 func _process(delta: float) -> void:
 	if wanted == null or player == null:
 		return
+	if not _late_guns.is_empty():
+		_late_step()
 	if wanted.level == 0:
 		if not units.is_empty():
 			for u in units.duplicate():
@@ -326,6 +329,7 @@ func player_took(car: GtaVehicle) -> bool:
 		car.steer = 0.0
 		car.hold_still = false
 		car.handbrake = false
+		taken = taken.filter(func(c: Variant) -> bool: return is_instance_valid(c))   # (12-24: VehicleUpkeep frees them)
 		taken.append(car)
 		return true
 	return false
@@ -371,13 +375,9 @@ func _unit_ready(veh_model: String, ped_model: String) -> bool:
 ## 46 weapon models push the pistol read at start out of HeldWeapon's 16-template cache, and the first officer armed
 ## parsed it in the frame (223-278 ms on the headset, in every shoot-out). QC_OLD_POLICE_GUN=1: as before.
 func _gun_ready(ped_model: String) -> bool:
-	# (a generator of its own: the dispatch's sequence stays as it is)
-	var gun := WeaponData.get_info(PedCombat.equip_gun(ped_model, RandomNumberGenerator.new(), OFFICER_WEAPON))
-	if not gun.has("glb"):
-		gun = WeaponData.get_info(OFFICER_WEAPON)
-	if not gun.has("glb"):
+	var rel := _gun_rel(ped_model)
+	if rel == "":
 		return true
-	var rel := str(gun["glb"])
 	if HeldWeapon.models_ready([rel]):
 		_gun_asked.erase(rel)
 		return true
@@ -386,6 +386,29 @@ func _gun_ready(ped_model: String) -> bool:
 		_gun_asked[rel] = now
 		HeldWeapon.preload_models([rel])
 	return now - int(_gun_asked[rel]) >= GUN_WAIT_MS
+
+## The model file of the officers' gun ("": none exported).
+func _gun_rel(ped_model: String) -> String:
+	# (a generator of its own: the dispatch's sequence stays as it is)
+	var gun := WeaponData.get_info(PedCombat.equip_gun(ped_model, RandomNumberGenerator.new(), OFFICER_WEAPON))
+	if not gun.has("glb"):
+		gun = WeaponData.get_info(OFFICER_WEAPON)
+	return str(gun.get("glb", ""))
+
+## (12-24) The gun was in when the unit spawned, and the cache may drop it on the unit's way: looked at again (and read
+## again) from GUN_AHEAD_M before its officers are made at SEAT_M. QC_OLD_GUN_ARM=1: not.
+const GUN_AHEAD_M := 60.0
+const GUN_AHEAD_S := 0.25
+func _gun_ahead(u: Unit, delta: float) -> void:
+	u.gun_t -= delta
+	if u.gun_t > 0.0 or HeldWeapon.OLD_GUN_ARM:
+		return
+	u.gun_t = GUN_AHEAD_S
+	if not (_pool.get(u.ped_model, []) as Array).is_empty():
+		return   # (released officers with their guns)
+	var rel := _gun_rel(u.ped_model)
+	if rel != "":
+		HeldWeapon.gun_wait(rel)   # (asks for it when it is not in; in: counted as used now)
 
 func _officer_ready(dir: String, model: String) -> bool:
 	if not _off_tasks.has(dir):
@@ -827,6 +850,8 @@ func _drive(u: Unit, delta: float) -> void:
 		u.halt = true   # (combat round 4: shot or dead: it stops and the officers get out; now it brakes to that stop)
 	var here := u.car.global_position
 	var to_player := here.distance_to(player.global_position)
+	if u.riders.is_empty() and to_player < PoliceArrival.SEAT_M + GUN_AHEAD_M:
+		_gun_ahead(u, delta)
 	if to_player < PoliceArrival.SEAT_M and u.riders.is_empty():
 		_seat_riders(u)
 	_riders_brace(u, delta)
@@ -1737,6 +1762,26 @@ func _arm(o: AmbientPed, weapon := OFFICER_WEAPON) -> void:
 	o.set_meta("weapon", weapon)
 	if not info.has("glb") or o.skeleton == null or o.skeleton.find_bone("PH_R_Hand") < 0:
 		return
+	if HeldWeapon.gun_wait(str(info["glb"])):
+		# (12-24) dropped from the cache since the unit spawned: in its hand once it is read (_late_step)
+		_late_guns.append([o, info, Time.get_ticks_msec() + HeldWeapon.GUN_LATE_MS])
+		o.set_meta("gun_wait", true)
+		return
+	_attach_gun(o, info)
+
+var _late_guns: Array = []   ## [officer, its weapon's info, msec it is parsed at the latest]
+
+func _late_step() -> void:
+	for i in range(_late_guns.size() - 1, -1, -1):
+		var e: Array = _late_guns[i]
+		if is_instance_valid(e[0]):
+			if HeldWeapon.gun_wait(str(e[1]["glb"])) and Time.get_ticks_msec() < int(e[2]):
+				continue
+			(e[0] as Node).remove_meta("gun_wait")
+			_attach_gun(e[0], e[1])
+		_late_guns.remove_at(i)
+
+func _attach_gun(o: AmbientPed, info: Dictionary) -> void:
 	var m := HeldWeapon.load_glb(info["glb"])
 	if m == null:
 		return
@@ -2026,7 +2071,7 @@ static func aim_pitch_to(o: Node3D, target: Vector3) -> float:
 func _fire(o: AmbientPed, delta: float, moving := false) -> void:
 	var t := float(o.get_meta("fire_t", 1.0)) - delta
 	var info := WeaponData.get_info(str(o.get_meta("weapon", OFFICER_WEAPON)))
-	if t > 0.0:
+	if t > 0.0 or o.has_meta("gun_wait"):   # (12-24: no shot before its gun is in its hand)
 		o.set_meta("fire_t", t)
 		return
 	# combat round 10-27: the officer's combat info (combatbehaviour.meta COP / SWAT / ARMY: WeaponShootRateModifier,

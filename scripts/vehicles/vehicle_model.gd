@@ -377,6 +377,7 @@ static func trim_idle(tree: SceneTree, idle_ms: int, keep: Dictionary) -> int:
 		return 0
 	var now := Time.get_ticks_msec()
 	_finish_abandoned(now)
+	_reap_part_tasks()
 	if _templates.is_empty():
 		return 0
 	for v in tree.get_nodes_in_group(GtaVehicle.GROUP):
@@ -408,7 +409,28 @@ static var _tpl_polled := {}   ## model -> msec a caller last asked template_rea
 static var _abandon_on := OS.get_environment("QC_VEH_ABANDON") != "0"
 static var abandoned_finished := 0
 
+## (12-24) A finished set of worker-made parts nobody took for PARTS_KEEP_MS (a script that created its vehicle without
+## waiting): the set is freed, or the model could never leave the cache.
+const PARTS_KEEP_MS := 60000
+static var _parts_done := {}   ## model -> [the job's task id, msec it was first seen finished]
+
+static func _free_unclaimed_parts(now: int) -> void:
+	for m: String in _parts_done.keys():
+		if _parts_tasks.get(m, -1) != _parts_done[m][0]:
+			_parts_done.erase(m)   # (taken; a later job of the model starts its own count)
+	for m: String in _parts_tasks.keys():
+		if not WorkerThreadPool.is_task_completed(_parts_tasks[m]):
+			continue
+		if not _parts_done.has(m):
+			_parts_done[m] = [_parts_tasks[m], now]
+		elif now - int(_parts_done[m][1]) >= PARTS_KEEP_MS:
+			_parts_done.erase(m)
+			var out := take_parts(m)
+			if out.get("root") is Node:
+				RenderFree.free_node(out["root"])
+
 static func _finish_abandoned(now: int) -> void:
+	_free_unclaimed_parts(now)
 	if not _abandon_on:
 		return
 	for m: String in _tpl_tex.keys() + _tpl_tasks.keys():
@@ -459,10 +481,16 @@ static func request_template(model: String) -> void:
 		return
 	_tpl_tasks[model] = LoaderWatch.add_task(_parse_template.bind(model), false, "vehicle template " + model)
 
+## The model's template and textures are in (asks nothing, commits nothing).
+static func has_template(model: String) -> bool:
+	return _templates.has(model) and not _tpl_tex.has(model)
+
 ## True once the model's template and textures are in (call each frame from
 ## the main thread; commits a finished parse and polls the texture requests).
 static func template_ready(model: String) -> bool:
-	if _templates.has(model) and not _tpl_tex.has(model):
+	# (12-24: a worker's parse that came in after the main thread had parsed the model itself is collected below too:
+	# it stayed in _tpl_tasks for good, and the model could never be evicted)
+	if has_template(model) and not (_tpl_tasks.has(model) and WorkerThreadPool.is_task_completed(_tpl_tasks[model])):
 		return true
 	_tpl_polled[model] = Time.get_ticks_msec()
 	if _tpl_tasks.has(model):
@@ -476,12 +504,17 @@ static func template_ready(model: String) -> bool:
 		var tpl: Dictionary = _tpl_done.get(model, {})
 		_tpl_done.erase(model)
 		_tpl_mutex.unlock()
+		var late: bool = not (_templates.get(model, {}) as Dictionary).is_empty()
 		if tpl.is_empty():
-			_templates[model] = {}
+			if not late:
+				_templates[model] = {}
 			return true   # spawn() reports the error
 		var paths: Array = tpl["tex_paths"] if tpl.has("tex_paths") else _request_textures(model, tpl["manifest"])
 		tpl.erase("tex_paths")
-		_templates[model] = tpl
+		if late:
+			_queue_scene_free(tpl["scene"])   # (the one in use stays)
+		else:
+			_templates[model] = tpl
 		_tpl_tex[model] = paths
 		FrameProbe.add("tpl.requests", Time.get_ticks_usec() - tc)
 	var left: Array = []
@@ -621,6 +654,8 @@ func _ld_prep() -> bool:
 	# the parsed glTF scene and manifest are cached per model: a vehicle is a
 	# duplicate of the pristine scene (materials, wheels, plates are per instance
 	# below); parsing the glb took 100-250 ms per car (ambient traffic spawns many)
+	if not _templates.has(model) and _tpl_tasks.has(model) and WorkerThreadPool.is_task_completed(_tpl_tasks[model]):
+		template_ready(model)   # (12-24: the worker's parse is done, only nobody polled it yet)
 	var tpl: Dictionary = _templates.get(model, {})
 	if tpl.is_empty() and _templates.has(model):
 		push_error("GtaVehicleModel: cannot read %s.glb" % model)
@@ -1595,6 +1630,11 @@ func _bone_subtree(i: int) -> Dictionary:
 const PARTS := ["bonnet", "boot", "door_dside_f", "door_pside_f", "door_dside_r", "door_pside_r", "bumper_f", "bumper_r"]
 static var _part_tasks: Dictionary = {}    ## model -> [task id, result holder]
 static var _part_data: Dictionary = {}     ## model -> {bone: {"surfaces": [[arrays, key]], "aabb": AABB}}
+## (12-24) Leaving the tree waited for the car's cut, and the player taking a traffic car reparents it (tree_exiting)
+## in the frame the cut was started: 264-394 ms at each entry without a fade on the headset. A cut still running then
+## stays in _part_tasks, for whoever asks for the parts next, trim_idle or the quit. QC_OLD_PART_COLLECT=1: as before.
+static var OLD_PART_COLLECT := OS.get_environment("QC_OLD_PART_COLLECT") == "1"
+static var part_collect_waits := 0   ## cuts waited for as their car left the tree (tests)
 
 ## Starts the model's part cut on a worker (once per model).
 func prewarm_parts() -> void:
@@ -1625,19 +1665,44 @@ func prewarm_parts() -> void:
 	# memory round 7: the template no longer keeps the unmerged body (gm is then the merged ArrayMesh, whose arrays
 	# are read back from the renderer: never on a worker); the task reads the model's glb again and cuts its hd body
 	var glb := "" if gm is ImporterMesh else ProjectSettings.globalize_path(VEH_DIR.path_join(model_name).path_join("%s.glb" % model_name))
-	var man := manifest
-	var id := LoaderWatch.add_task(func() -> void:
-		var src: Variant = gm if glb == "" else _hd_source_from_glb(glb, man)
-		holder["out"] = _cut_parts(src, bind, parts) if src != null else {}, false, "vehicle parts")
-	_part_tasks[model_name] = [id, holder]
+	_part_tasks[model_name] = [_start_cut(gm, glb, manifest, bind, parts, holder), holder]
 	# every WorkerThreadPool task must be waited for (a task never collected crashed the headless jack test at exit):
 	# the model that started it collects it when it leaves the tree, if nothing did before
 	if not tree_exiting.is_connected(_collect_part_task):
 		tree_exiting.connect(_collect_part_task)
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and not tree.root.tree_exiting.is_connected(_finish_part_tasks):
+		tree.root.tree_exiting.connect(_finish_part_tasks)
+
+## (static: the task holds nothing of the car, which may be freed before it runs)
+static func _start_cut(gm: Resource, glb: String, man: Dictionary, bind: PackedInt32Array, parts: Dictionary, holder: Dictionary) -> int:
+	return LoaderWatch.add_task(func() -> void:
+		var src: Variant = gm if glb == "" else _hd_source_from_glb(glb, man)
+		holder["out"] = _cut_parts(src, bind, parts) if src != null else {}, false, "vehicle parts")
 
 func _collect_part_task() -> void:
-	if _part_tasks.has(model_name):
-		_parts_ready(true)
+	if not _part_tasks.has(model_name):
+		return
+	if not WorkerThreadPool.is_task_completed(int(_part_tasks[model_name][0])):
+		if not OLD_PART_COLLECT:
+			return
+		part_collect_waits += 1
+	_parts_ready(true)
+
+## Collects the finished cuts nobody asked for; a model whose template went meanwhile keeps none (evict).
+static func _reap_part_tasks(wait := false) -> void:
+	for m: String in _part_tasks.keys():
+		var e: Array = _part_tasks[m]
+		if not wait and not WorkerThreadPool.is_task_completed(int(e[0])):
+			continue
+		WorkerThreadPool.wait_for_task_completion(int(e[0]))
+		_part_tasks.erase(m)
+		if _templates.has(m):
+			_part_data[m] = (e[1] as Dictionary).get("out", {})
+
+## The quit (the root leaves the tree): the cuts still running are waited for.
+static func _finish_part_tasks() -> void:
+	_reap_part_tasks(true)
 
 ## The cut (worker side: no node is touched).
 static func _cut_parts(gm: Resource, bind: PackedInt32Array, parts: Dictionary) -> Dictionary:

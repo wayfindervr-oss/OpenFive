@@ -89,6 +89,7 @@ func done() -> bool:
 				_quiet_frames += 1
 			# frontload round: a new install's one-time pass (WarmPass) runs while the sample is shown
 			var pass_done: bool = _pass == null or bool(_pass.step())
+			pass_done = _step_cut_peds() and pass_done
 			if pass_done and _frames >= SHOW_FRAMES and (_quiet_frames >= SETTLE_FRAMES or _frames > SETTLE_S * 72.0 or _pass != null):
 				_restore()
 				if _pass != null:
@@ -96,6 +97,7 @@ func done() -> bool:
 					_pass = null
 				_state = 3
 				MemStats.milestone("warm-up end")
+				print("[warmup] cutscene ped surfaces drawn: %d" % int(stats.get("cut_peds", 0)))
 				print("[warmup] drew %d units (%d from the warm list of %d), %d shaders, %d cars, %d peds, %d weapons, %d effects for %d frames in %d ms (%d pipeline compilations so far)" % [
 					stats.get("units", 0), stats.get("listed", 0), WarmList.size(), stats.get("shaders", 0), stats.get("cars", 0), stats.get("peds", 0),
 					stats.get("weapons", 0), stats.get("fx", 0), _frames, Time.get_ticks_msec() - _t0, _pipes_last])
@@ -404,6 +406,79 @@ func _show() -> void:
 				n3.visible = true
 				k += 1
 				stats["cars" if c is GtaVehicle else "peds"] = int(stats.get("cars" if c is GtaVehicle else "peds", 0)) + 1
+
+## 12-24: the cutscenes' ped surfaces (PedMaterials.CUT_SURFACES: their shader variant with the GTA ambient, their vertex
+## formats, skinned) drawn here as one-triangle proxies, one more each frame, then under one and two spot lights (what
+## 99.9 % of the cutscenes' lights are). The first cutscene compiled them in play: a 4.4 s frame. The meshes have no
+## textures; kept out of the reflection probe as the shader boxes are (VEHICLE_LAYER), and high above the other copies:
+## the lights reach only these.
+const CUT_LIGHT_FRAMES := 3
+var _cut_i := 0
+var _cut_root: Skeleton3D = null
+
+## One frame of it; true when all have been drawn.
+func _step_cut_peds() -> bool:
+	var n := PedMaterials.CUT_SURFACES.size()
+	if _cut_i >= n + 3 * CUT_LIGHT_FRAMES:
+		return true
+	if _cut_root == null:
+		var cam := get_viewport().get_camera_3d()
+		if cam == null or not PedMaterials.cut_warm():
+			_cut_i = n + 3 * CUT_LIGHT_FRAMES
+			return true
+		PedMaterials.prepare_globals()
+		_cut_root = Skeleton3D.new()
+		_cut_root.add_bone("b")
+		add_child(_cut_root)
+		var b := cam.global_basis
+		_cut_root.global_transform = Transform3D(b, cam.global_position - b.z * AHEAD + b.y * 2.6)
+		_proxies.append(_cut_root)
+	if _cut_i < n:
+		var s: Array = PedMaterials.CUT_SURFACES[_cut_i]
+		var m := ShaderMaterial.new()
+		m.shader = PedMaterials.shader_for(s[0], s[1], s[2], false, true)
+		var mi := MeshInstance3D.new()
+		mi.mesh = cut_mesh(s[3], s[4])
+		mi.skin = Skin.new()
+		mi.skin.add_bind(0, Transform3D())
+		mi.set_surface_override_material(0, m)
+		mi.layers = VehicleReflections.VEHICLE_LAYER | PedLight.PED_LAYER
+		mi.custom_aabb = AABB(Vector3(-1e4, -1e4, -1e4), Vector3(2e4, 2e4, 2e4))
+		mi.scale = Vector3.ONE * PROXY_SCALE
+		mi.position.x = (_cut_i - (n - 1) * 0.5) * 0.1
+		_cut_root.add_child(mi)
+		mi.skeleton = mi.get_path_to(_cut_root)
+		stats["cut_peds"] = _cut_i + 1
+	elif _cut_i == n + CUT_LIGHT_FRAMES or _cut_i == n + 2 * CUT_LIGHT_FRAMES:
+		var l := SpotLight3D.new()   # (as CutsceneRuntime._light_on: no shadow)
+		l.shadow_enabled = false
+		l.spot_range = 0.8
+		l.spot_angle = 60.0
+		l.light_energy = 0.001
+		l.light_cull_mask = PedLight.PED_LAYER
+		_cut_root.add_child(l)
+		l.transform = Transform3D(Basis(Vector3.RIGHT, -PI / 2.0), Vector3(0.0, 0.4, 0.0))   # (looking down on them)
+	_cut_i += 1
+	return false
+
+## One skinned triangle in the vertex format GLTFDocument gives a ped part.
+static func cut_mesh(tangents: bool, uv2: bool) -> ArrayMesh:
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.UP])
+	a[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.BACK, Vector3.BACK, Vector3.BACK])
+	if tangents:
+		a[Mesh.ARRAY_TANGENT] = PackedFloat32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1])
+	a[Mesh.ARRAY_COLOR] = PackedColorArray([Color.WHITE, Color.WHITE, Color.WHITE])
+	a[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN])
+	if uv2:
+		a[Mesh.ARRAY_TEX_UV2] = a[Mesh.ARRAY_TEX_UV]
+	a[Mesh.ARRAY_BONES] = PackedInt32Array([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+	a[Mesh.ARRAY_WEIGHTS] = PackedFloat32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+	a[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	return m
 
 var _fx: Array = []   ## warm-up effect handles
 

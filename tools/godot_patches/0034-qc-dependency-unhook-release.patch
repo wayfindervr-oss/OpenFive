@@ -1,0 +1,18 @@
+diff --git a/servers/rendering/storage/utilities.cpp b/servers/rendering/storage/utilities.cpp
+--- a/servers/rendering/storage/utilities.cpp
++++ b/servers/rendering/storage/utilities.cpp
+@@ -54,9 +54,11 @@
+ #ifdef DEBUG_ENABLED
+ 	if (instances.size()) {
+ 		WARN_PRINT("Leaked instance dependency: Bug - did not call instance_notify_deleted when freeing.");
+-		for (const KeyValue<DependencyTracker *, uint32_t> &E : instances) {
+-			E.key->dependencies.erase(this);
+-		}
+ 	}
+ #endif
++	// QuestCity: in release builds too. At quit the meshes and materials go before the scene's instances: an instance
++	// that was left then wrote into the freed dependency (a crash, or a damaged heap that crashed a moment later).
++	for (const KeyValue<DependencyTracker *, uint32_t> &E : instances) {
++		E.key->dependencies.erase(this);
++	}
+ }

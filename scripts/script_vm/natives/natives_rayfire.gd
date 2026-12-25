@@ -36,14 +36,49 @@ static func reset() -> void:
 	objects.clear()
 	_by_key.clear()
 
+## The two JSON lists (the clip index is 4 MB) are read on a worker as the scripts start: Prologue1's first
+## GET_RAYFIRE_MAP_OBJECT parsed them in its own frame (12-24, headset: 681 ms). QC_OLD_RAYFIRE_SYNC=1: before.
+static var OLD_SYNC := OS.get_environment("QC_OLD_RAYFIRE_SYNC") == "1"
+static var _task := -1
+static var _read := []   ## the worker's [doc, lengths]
+
+static func _prefetch() -> void:
+	if OLD_SYNC or _loaded or _task >= 0:
+		return
+	_task = LoaderWatch.add_task(func() -> void: _read = [_read_doc(), _read_lengths()], false, "rayfire lists")
+
 static func _ensure() -> void:
 	if _loaded:
 		return
 	_loaded = true
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		_doc = _read[0]
+		_lengths = _read[1]
+		_read = []
+		return
+	_doc = _read_doc()
+
+static func _read_doc() -> Dictionary:
 	var t := FileAccess.get_file_as_string("res://gamedata/map_objects.json")
 	var d = JSON.parse_string(t) if not t.is_empty() else null
+	return d.get("rayfire", {}) if d is Dictionary else {}
+
+static func _read_lengths() -> Dictionary:
+	var out := {"_": 0.0}
+	var t := FileAccess.get_file_as_string("res://gamedata/anims/index.json")
+	var d = JSON.parse_string(t) if not t.is_empty() else null
 	if d is Dictionary:
-		_doc = d.get("rayfire", {})
+		var dicts: Dictionary = d.get("dictionaries", {})
+		for k in dicts:
+			if not String(k).begins_with("des_"):
+				continue
+			var m := 0.0
+			for c in (dicts[k] as Dictionary).get("clips", {}).values():
+				m = maxf(m, float(c.get("length", 0.0)))
+			out[String(k)] = m
+	return out
 
 static func available() -> bool:
 	_ensure()
@@ -51,6 +86,7 @@ static func available() -> bool:
 
 static func install(vm, host) -> void:
 	reset()
+	_prefetch()
 	# (x, y, z, radius, name) -> object (0: none near)
 	vm.register("GET_RAYFIRE_MAP_OBJECT", func(v, t, a: Array) -> Variant:
 		return find(v.read_string(t, a[4]), Vector3(v.as_float(a[0]), v.as_float(a[1]), v.as_float(a[2])), v.as_float(a[3])))
@@ -115,6 +151,8 @@ static func set_state(h: int, s: int) -> void:
 
 ## Each frame: animating objects advance their phase; at the clip's end they end.
 static func tick(delta: float) -> void:
+	if _task >= 0 and WorkerThreadPool.is_task_completed(_task):
+		_ensure()
 	for h in objects:
 		var o: Dictionary = objects[h]
 		if int(o.state) != ANIMATING:
@@ -126,18 +164,8 @@ static func tick(delta: float) -> void:
 
 ## The composite's clip length: the longest clip of its exported dictionary (gamedata/anims/<name>).
 static func clip_length(name: String) -> float:
+	_ensure()
 	if _lengths.is_empty():
-		var t := FileAccess.get_file_as_string("res://gamedata/anims/index.json")
-		var d = JSON.parse_string(t) if not t.is_empty() else null
-		_lengths["_"] = 0.0
-		if d is Dictionary:
-			var dicts: Dictionary = d.get("dictionaries", {})
-			for k in dicts:
-				if not String(k).begins_with("des_"):
-					continue
-				var m := 0.0
-				for c in (dicts[k] as Dictionary).get("clips", {}).values():
-					m = maxf(m, float(c.get("length", 0.0)))
-				_lengths[String(k)] = m
+		_lengths = _read_lengths()
 	var l := float(_lengths.get(name, 0.0))
 	return l if l > 0.0 else DEFAULT_LENGTH

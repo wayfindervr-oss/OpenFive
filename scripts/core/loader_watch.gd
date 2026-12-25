@@ -48,6 +48,8 @@ static func install() -> void:
 		return
 	_installed = true
 	tree.process_frame.connect(tick)
+	if not OLD_QUIT:
+		tree.set_meta(&"qc_quit_guard", QuitGuard.new())
 
 # -- the status cache (main-thread round 4, 11-10) -----------------------------------------------------------------
 ## ResourceLoader.load_threaded_get_status takes the loader's global mutex (thread_load_mutex), which a loader thread
@@ -149,14 +151,27 @@ static func add_task(action: Callable, high_priority := false, description := ""
 	_mtx.lock()
 	_job_key += 1
 	var key := _job_key
-	_jobs_queued[key] = [description if description != "" else str(action.get_method()), Time.get_ticks_usec()]
+	var desc: String = description if description != "" else str(action.get_method())
+	_jobs_queued[key] = [desc, Time.get_ticks_usec()]
+	var what: Variant = action
+	if not OLD_QUIT:
+		var box := RefCounted.new()   # (an engine object without a script: harmless whenever the pool frees it)
+		box.set_meta(&"action", action)
+		_boxes[key] = [desc, weakref(box)]
+		if _boxes.size() >= _boxes_prune_at:
+			_boxes_prune()
+		what = box
 	_mtx.unlock()
-	return WorkerThreadPool.add_task(_run_job.bind(action, key), high_priority, description)
+	return WorkerThreadPool.add_task(_run_job.bind(what, key), high_priority, description)
 
-static func _run_job(action: Callable, key: int) -> void:
+static func _run_job(what: Variant, key: int) -> void:
 	_mtx.lock()
 	var q: Array = _jobs_queued.get(key, ["?", Time.get_ticks_usec()])
 	_jobs_queued.erase(key)
+	var action: Callable = what if what is Callable else (what as RefCounted).get_meta(&"action", Callable())
+	if action.is_null():   # (the game is closing: quit_collect() took it)
+		_mtx.unlock()
+		return
 	var t0 := Time.get_ticks_usec()
 	_jobs_running[key] = [q[0], q[1], t0]
 	_mtx.unlock()
@@ -167,6 +182,111 @@ static func _run_job(action: Callable, key: int) -> void:
 	if t1 - t0 > int(SLOW_LOAD_S * 1e6):
 		_slow.append(["job " + str(q[0]), (t1 - t0) / 1e6])
 	_mtx.unlock()
+
+# -- pool tasks at the quit (12-24) ---------------------------------------------------------------------------------
+## The worker pool keeps a task, its Callable included, until somebody waits for it, and is deleted after the script
+## language (Main::cleanup: ScriptServer::finish_languages() ... unregister_core_types()). A lambda in a task nobody
+## collected then holds the last reference of its script; ~GDScript locks the mutex of the deleted language: SIGSEGV,
+## fault address 0x188 (the headset's 12-24 long run; any game that closed itself). The same for a bound object with a
+## script (adpcm_voice's and mp3_stream's Shared). So before the language goes:
+##   * collect_one_off(): the tasks whose owners never wait for them (Main._exit_tree, the resource cache still up);
+##   * quit_collect(): what TaskReaper still has is waited for, and every LoaderWatch job lets go of its action; one that
+##     has not started does nothing. QuitGuard, a meta of the SceneTree, calls it as the tree is deleted: after every
+##     node and its predelete, before the language ends.
+## In play nothing changes: a job's action goes when its task is collected. QC_OLD_QUIT_TASKS=1: as before (and the two
+## lag probes' tasks never collected).
+static var OLD_QUIT := OS.get_environment("QC_OLD_QUIT_TASKS") == "1"
+static var _boxes: Dictionary = {}        ## job key -> [description, WeakRef of the RefCounted that holds the action]
+static var _boxes_prune_at := 64
+
+class QuitGuard extends RefCounted:
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_PREDELETE:
+			LoaderWatch.quit_collect()
+
+## (under _mtx) The collected jobs leave the list; looked at again when it has doubled.
+static func _boxes_prune() -> void:
+	for k in _boxes.keys():
+		if (_boxes[k][1] as WeakRef).get_ref() == null:
+			_boxes.erase(k)
+	_boxes_prune_at = maxi(64, _boxes.size() * 2)
+
+## Jobs still in the pool, by description: waiting, running, or done and collected by nobody.
+static func jobs_left() -> Dictionary:
+	var out := {}
+	if _mtx == null:
+		return out
+	_mtx.lock()
+	_boxes_prune()
+	for k in _boxes:
+		var d: String = _boxes[k][0]
+		out[d] = int(out.get(d, 0)) + 1
+	_mtx.unlock()
+	return out
+
+## Two texture decodes started as lambdas handed straight to WorkerThreadPool.add_task: the skid marks' is waited for by
+## nobody (every session with a car in it), the wake's only by the first boat whose wake is drawn.
+const ONE_OFF := {"res://scripts/vehicles/vehicle_wheel_fx.gd": "", "res://scripts/vehicles/boat_wake.gd": "_tex"}
+
+static func collect_one_off() -> int:
+	var n := 0
+	if OLD_QUIT:
+		return n
+	for path: String in ONE_OFF:
+		if not ResourceLoader.has_cached(path):
+			continue   # (never used this session)
+		var s: GDScript = load(path)
+		var id: Variant = s.get("_tex_task")
+		var taken: String = ONE_OFF[path]
+		if id is int and id >= 0 and (taken == "" or s.get(taken) == null):
+			WorkerThreadPool.wait_for_task_completion(id)
+			s.set("_tex_task", -1)
+			n += 1
+	return n
+
+## See above. Returns [TaskReaper's tasks waited for, actions let go].
+static func quit_collect() -> Array[int]:
+	if OLD_QUIT or _mtx == null:
+		return [0, 0]
+	var ids := TaskReaper._ids.duplicate()
+	TaskReaper._ids.clear()
+	var until := Time.get_ticks_msec() + QUIT_WAIT_MS
+	var stuck := 0
+	for id: int in ids:
+		while not WorkerThreadPool.is_task_completed(id) and Time.get_ticks_msec() < until:
+			OS.delay_msec(1)
+		if WorkerThreadPool.is_task_completed(id):
+			WorkerThreadPool.wait_for_task_completion(id)
+		else:
+			stuck += 1
+	if stuck > 0:
+		print("[quit] %d pool tasks still running after %d ms: left to the engine" % [stuck, QUIT_WAIT_MS])
+	var held: Array = []   # (they go after the unlock: what they held may ask this watch something as it is freed)
+	_mtx.lock()
+	for k in _boxes:
+		var box: RefCounted = (_boxes[k][1] as WeakRef).get_ref()
+		if box != null and box.has_meta(&"action"):
+			held.append(box.get_meta(&"action"))
+			box.remove_meta(&"action")
+	_boxes.clear()
+	_mtx.unlock()
+	var n := held.size()
+	held.clear()
+	# (the jobs that waited run through now, empty; the ones under way are waited for, as the pool's end does anyway)
+	until = Time.get_ticks_msec() + QUIT_WAIT_MS
+	while Time.get_ticks_msec() < until:
+		_mtx.lock()
+		var busy := _jobs_queued.size() + _jobs_running.size()
+		_mtx.unlock()
+		if busy == 0:
+			break
+		OS.delay_msec(1)
+	return [ids.size(), n]
+
+## The pool's end (4.7.2, WorkerThreadPool::exit_languages_threads) hangs for ever when low-priority tasks are still
+## queued as it begins: its idle threads look once, see the queue, sleep, and nobody wakes them when it is empty. A game
+## closed with more jobs waiting than the pool has low-priority threads (a loading screen) never ended.
+const QUIT_WAIT_MS := 5000
 
 ## ResourceLoader.load on the calling thread, timed: a main-thread load over SLOW_SYNC_MS is printed with its path
 ## and whether a threaded request of the same path was in flight (the wait behind the loader queue).
@@ -323,6 +443,10 @@ static func _own_start() -> void:
 ## Queues a load on our threads; `done` is called there with the resource (null when it failed).
 static func _own_load(path: String, type_hint: String, critical: bool, done: Callable) -> void:
 	_mtx.lock()
+	if _own_stop:   # (12-24: the threads have left, the game is closing: a pool job must not wait for them for ever)
+		_mtx.unlock()
+		done.call(null)
+		return
 	_own_start()
 	(_own_qc if critical else _own_q).append([path, type_hint, done])
 	_mtx.unlock()
@@ -368,6 +492,11 @@ static func _own_shutdown() -> void:
 	for t: Thread in _own_threads:
 		t.wait_to_finish()
 	_own_threads.clear()
+	var rest := _own_qc + _own_q   # (asked for and not begun: whoever waits for them goes on without)
+	_own_qc.clear()
+	_own_q.clear()
+	for job: Array in rest:
+		(job[2] as Callable).call(null)
 
 ## ResourceLoader.load that is safe on a WorkerThreadPool task: on a pool thread a resource not cached yet is loaded on
 ## LoaderWatch's own threads (the task waits for it); elsewhere, or when cached, an ordinary load.
@@ -503,9 +632,23 @@ static func _probe() -> void:
 	if _lag_submit > 0:
 		_lag_last_ms = (_lag_started - _lag_submit) / 1000.0
 		_lag_worst_ms = maxf(_lag_worst_ms, _lag_last_ms)
+	collect_probe(_lag_id)
 	_lag_started = 0
 	_lag_submit = Time.get_ticks_usec()
-	WorkerThreadPool.add_task(_lag_task, false, "loader watch lag")
+	_lag_id = WorkerThreadPool.add_task(_lag_task, false, "loader watch lag")
+
+static var _lag_id := -1
+
+## A lag probe that has run, collected: until 12-24 nobody did, and FrameProbe starts one a frame, so the pool's task
+## table grew by one entry a frame for the whole session. Never waits (the worker may be between its last line and
+## its end: then TaskReaper has it next frame).
+static func collect_probe(id: int) -> void:
+	if id < 0 or OLD_QUIT:
+		return
+	if WorkerThreadPool.is_task_completed(id):
+		WorkerThreadPool.wait_for_task_completion(id)
+	else:
+		TaskReaper.adopt([id] as Array[int])
 
 static func _lag_task() -> void:
 	_lag_started = Time.get_ticks_usec()

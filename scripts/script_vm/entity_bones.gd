@@ -178,12 +178,12 @@ static func _ped_skeleton(host, h: int) -> Skeleton3D:
 ## Each frame: the bones a vehicle's or an object's current clip animates (its "anim" state: a TASK_PLAY_ANIM-style
 ## clip at anim_t, or a scene clip at the scene's time), kept in its "bone_pose" (bone name -> local transform, model
 ## axes) for bone_world, and posed on a built vehicle's skeleton so the model moves with them.
-static func tick(host) -> void:
-	for h in host.entity_handles():
+static func tick(host, handles: Array = host.entity_handles()) -> void:
+	for h in handles:
 		var kind: String = host.entity_kind(h)
 		if kind != "vehicle" and kind != "object":
 			continue
-		var st: Dictionary = host.entity_state(h)
+		var st: Dictionary = host._state.get(h, {})
 		var a: Array = st.get("anim", [])
 		if a.size() < 3:
 			continue

@@ -261,12 +261,32 @@ func _add_capture() -> void:
 ## GDScript through a freed mutex: SIGSEGV on quit (10-22 18:16, after the settings' restart prompt; the 10-20
 ## SIGABRTs "HandleUsingDestroyedMutex" were the same: GDScript::cancel_pending_functions from ~RenderingServer).
 ## Main leaves the tree while the scene tree is deleted, before that: drop every connection there.
+## (12-24) The engine's own connections stay: its nodes undo them as they go, after Main (each one dropped here was an
+## error line). The worker pool's tasks outlive the language too: LoaderWatch, "pool tasks at the quit".
 func _exit_tree() -> void:
 	for sig: Signal in [RenderingServer.frame_pre_draw, RenderingServer.frame_post_draw]:
 		for c: Dictionary in sig.get_connections():
 			var cb: Callable = c.get("callable", Callable())
-			if cb.is_valid() and sig.is_connected(cb):
+			if cb.is_valid() and from_script(cb) and sig.is_connected(cb):
 				sig.disconnect(cb)
+	# (12-24) the OpenXR interface outlives the script language too: SpaceWarp's lambda left on session_focussed (a
+	# game closed before the headset's session was focused) locked a destroyed mutex when it went.
+	var xr := XRServer.find_interface("OpenXR")
+	if xr != null:
+		for d: Dictionary in xr.get_signal_list():
+			for c: Dictionary in xr.get_signal_connection_list(d["name"]):
+				var cb: Callable = c.get("callable", Callable())
+				if from_script(cb) and xr.is_connected(d["name"], cb):
+					xr.disconnect(d["name"], cb)
+	var one_off := LoaderWatch.collect_one_off()
+	print("[quit] pool tasks left: %d textures collected, %d with the reaper, jobs %s" % [one_off, TaskReaper.pending(),
+		LoaderWatch.jobs_left()])
+
+## A lambda or a script's method, not a C++ method pointer (those have no name in a release build, Class::method in a
+## debug one).
+static func from_script(cb: Callable) -> bool:
+	var m := String(cb.get_method())
+	return m != "" and not m.contains("::")
 
 ## Crash-loop guard (scripts/core/launch_guard.gd): the launch counts as good once the world has
 ## loaded (the loading screen fades out) and LaunchGuard.CLEAR_AFTER_FRAMES frames have been drawn.

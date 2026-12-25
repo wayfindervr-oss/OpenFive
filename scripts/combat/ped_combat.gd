@@ -252,7 +252,10 @@ func engage(p: AmbientPed) -> void:
 	var f := {"mode": Mode.GUN if gun != "" else Mode.MELEE, "weapon": gun if gun != "" else (blade if blade != "" else WeaponData.UNARMED),
 		"t": 0.0, "gap": rng.randf_range(0.3, 0.8), "gun": null}
 	if gun != "":
-		f["gun"] = arm(p, gun)
+		if HeldWeapon.gun_wait(str(WeaponData.get_info(gun)["glb"])):
+			f["gun_due"] = Time.get_ticks_msec() + HeldWeapon.GUN_LATE_MS   # (12-24: in its hand once read, _arm_late)
+		else:
+			f["gun"] = arm(p, gun)
 		# combat round 10-27: the gun is drawn first (the game's weapon swap: weaponanimations.meta WeaponSwapData
 		# SWAP_DEFAULT, weapons@holster_1h unholster on the right arm only, SwapWeaponFilterHash RightArm_NoSpine_filter);
 		# the model shows from the moment the hand is at the holster (draw_show_at)
@@ -310,6 +313,17 @@ func _draw_step(p: AmbientPed, f: Dictionary, lower: String, delta: float) -> bo
 		return false
 	CombatClips.play_layered(p, DRAW_DICT, DRAW_CLIP, lower, "SKEL_R_Clavicle", 0.15)
 	return true
+
+## (12-24) The gun of a fighter whose model was not in the cache (HeldWeapon.gun_wait): in the hand once it is read, no
+## shot before. During the draw it stays hidden until the hand is at the holster (_draw_step).
+func _arm_late(p: AmbientPed, f: Dictionary) -> void:
+	if HeldWeapon.gun_wait(str(WeaponData.get_info(str(f["weapon"]))["glb"])) and Time.get_ticks_msec() < int(f["gun_due"]):
+		f["gap"] = maxf(float(f["gap"]), 0.2)
+		return
+	f.erase("gun_due")
+	f["gun"] = arm(p, str(f["weapon"]))
+	if f["gun"] is Node3D and f.has("draw"):
+		(f["gun"] as Node3D).visible = false
 
 ## The weapon's model in the ped's right hand (PH_R_Hand, the model's Gun_GripR on the bone: the officers' way).
 static func arm(o: AmbientPed, weapon: String) -> Node3D:
@@ -476,6 +490,8 @@ func _process_body(delta: float) -> void:
 						or (pw.health != null and pw.health.dead):
 					_give_up(p)
 				else:
+					if f.has("gun_due"):
+						_arm_late(p, f)
 					_fight(p, f, target, pw, delta)
 
 func _give_up(p: AmbientPed) -> void:

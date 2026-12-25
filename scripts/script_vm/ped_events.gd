@@ -138,7 +138,9 @@ static func advance(host, delta: float) -> void:
 	var w: int = int(host.entity_state(lead).get("weapon", 0)) & 0xFFFFFFFF
 	var armed: bool = w != 0 and w != WEAPON_UNARMED
 	var ray: Array = host.aim_ray() if attack and armed else []
-	for h in host._state.keys():
+	for h in host.active_handles():
+		if not host._state.has(h):
+			continue
 		var st: Dictionary = host._state[h]
 		var cool: Dictionary = st.get("event_cool", {})
 		for e in cool.keys():

@@ -396,6 +396,7 @@ func _process(delta: float) -> void:
 	var tq := Time.get_ticks_usec()
 	if not player_switch.is_empty():
 		_advance_switch(delta)
+	sweep_handles(delta)
 	_advance_scenes(delta)
 	_advance_anims(delta)
 	_advance_playbacks(delta)
@@ -434,7 +435,12 @@ func _process(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	FrameProbe.add("scripts.refuse", t0 - tq)
 	_ia_memo.clear()   # (main-thread round 4: the interior answers of one tick)
+	_poll_vehicle_models()
+	_in_vm_tick = true
 	vm.tick()
+	_in_vm_tick = false
+	if _outfit_dirty:
+		_player_outfit(true)   # (12-24) the tick's clothing calls, once
 	var t1 := Time.get_ticks_usec()
 	tick_ms = (t1 - t0) / 1000.0
 	FrameProbe.add("scripts.vm", t1 - t0)
@@ -651,6 +657,7 @@ func _story_log_ids(delta: float) -> void:
 func _exit_tree() -> void:
 	PlayerAbilities.reset(get_viewport().world_3d if get_viewport() != null else null)
 	ClipDicts.release_all(get_instance_id())   # (the clip dictionaries its scripts requested: memory round 10-31)
+	_drop_vehicle_parts(0)
 
 ## The weather cheat sets a weather and lets go of it (cheat_controller 0x2168: the type, then 0xA21EFB60FCA3D0F6): the
 ## game's weather goes on from it with its cycle. Ours is the cycle of the game clock, so the cheat's weather holds
@@ -909,6 +916,96 @@ func entity(h: int) -> Node3D:
 		return null
 	return v as Node3D
 
+## (12-24) A handle whose node was freed by others (the population, the map streaming out) kept its state for good, and
+## the task loops went over every state every frame: main thread 12 -> 30 ms over a 19 min headset session was partly
+## this. DEAD_KEEP_S after its node went, the handle goes as DELETE_ENTITY would (the grace is for scripts that still
+## read a dead ped's state); active_handles() is what the task loops go over. QC_OLD_HANDLES=1: as before.
+static var OLD_HANDLES := OS.get_environment("QC_OLD_HANDLES") == "1"
+const SWEEP_S := 2.0
+const DEAD_KEEP_S := 30.0
+var _sweep_t := 0.0
+var _gone := {}            # handle -> seconds since its node was found gone
+var _map_handles := {}     # handles of map_object(): placements, never moved or tasked by themselves
+var _active := []
+var _active_n := -1        # _state.size() when _active was made; -1: make it again
+var handles_swept := 0
+
+## (12-24) The script that made or claimed an entity: when its thread ends, the entity goes to the population as
+## SET_ENTITY_AS_NO_LONGER_NEEDED would (the game's clean-up of an ended script; EntityCull removes it out of range and
+## view). Without it every random event's peds stayed, still running their tasks. QC_OLD_HANDLES=1: they stay.
+var _owners := {}   # handle -> thread id
+var released_by_end := 0
+
+func own(h: int, t: Variant) -> int:
+	var tid := int(t) if typeof(t) == TYPE_INT else (int(t.tid) if t != null else 0)
+	if h != 0 and tid != 0:
+		_owners[h] = tid
+	return h
+
+func _release_orphans() -> void:
+	var gone := {}
+	for h in _owners.keys():
+		var tid: int = _owners[h]
+		if not gone.has(tid):
+			gone[tid] = not thread_exists(tid)
+		if gone[tid]:
+			_owners.erase(h)
+			if h != _player_handle and entity(h) != null and bool(entity_state(h).get("mission", true)):
+				entity_state(h)["mission"] = false
+				released_by_end += 1
+
+## Once a minute: what the task loops and the vehicle steps are made of (a slowdown over a long session names itself).
+var _count_t := 60.0
+
+func _say_counts(delta: float) -> void:
+	_count_t -= delta
+	if _count_t > 0.0:
+		return
+	_count_t = 60.0
+	var longest := 0
+	var kinds := {}
+	for h in active_handles():
+		if _state.has(h):
+			longest = maxi(longest, (_state[h].get("tasks", []) as Array).size())
+		var k: String = _kinds.get(h, "?")
+		kinds[k] = int(kinds.get(k, 0)) + 1
+	print("[scripts] handles %d (in the task loops %s, map placements %d, let go %d, left by ended scripts %d), longest task list %d, vehicle steps %d in the last minute" % [
+		_state.size(), kinds, _map_handles.size(), handles_swept, released_by_end, longest, GtaVehicle.stepped])
+	GtaVehicle.stepped = 0
+
+func sweep_handles(delta: float) -> void:
+	_say_counts(delta)
+	_sweep_t -= delta
+	if OLD_HANDLES or _sweep_t > 0.0:
+		return
+	_sweep_t = SWEEP_S
+	_release_orphans()
+	for h in _entities.keys():
+		if not is_instance_valid(_entities[h]):
+			_gone[h] = float(_gone.get(h, 0.0))
+	for h in _state.keys():
+		if _kinds.has(h) and not _entities.has(h):
+			_gone[h] = float(_gone.get(h, 0.0))
+	for h in _gone.keys():
+		if h == _player_handle or (_entities.has(h) and is_instance_valid(_entities[h])):
+			_gone.erase(h)   # (a switch gave the handle a new node)
+			continue
+		_gone[h] = float(_gone[h]) + SWEEP_S
+		if float(_gone[h]) > DEAD_KEEP_S:
+			_gone.erase(h)
+			delete_entity(h)
+			handles_swept += 1
+
+## The handles the per-frame task loops go over: every state's, less the map placements that hold no task (they stand
+## still: no speed, no events, no route). A fresh Array when it changes, so a loop over it is safe while handles go.
+func active_handles() -> Array:
+	if OLD_HANDLES:
+		return _state.keys()
+	if _active_n != _state.size():
+		_active_n = _state.size()
+		_active = _state.keys().filter(func(h: int) -> bool: return not _map_handles.has(h))
+	return _active
+
 func is_ped(h: int) -> bool:
 	return _kinds.get(h, "") == "ped"
 
@@ -953,6 +1050,9 @@ func delete_entity(h: int) -> void:
 		scene_remove_entity(h)
 	_entities.erase(h)
 	_state.erase(h)
+	_active_n = -1
+	_map_handles.erase(h)
+	_owners.erase(h)
 	if native_vm:
 		vm.set_entity(h, 0)
 
@@ -974,6 +1074,28 @@ func ped_vehicle(h: int) -> int:
 	var vh := register_entity(veh, "vehicle", YscVm.wrap32(YscVm.joaat(str(mn) if mn != null else veh.name)))
 	entity_state(vh)["ambient"] = true  # a world vehicle the player took: no script's (IS_ENTITY_A_MISSION_ENTITY)
 	return vh
+
+## (12-24) VehicleUpkeep: is `veh` a script's (created or claimed and not let go, attached, or with a script ped in it)?
+## A world vehicle the player took is not (its handle says "ambient") until a script claims it.
+func vehicle_claimed(veh: Node) -> bool:
+	for h in _entities:
+		if not is_same(_entities[h], veh):
+			continue
+		var st: Dictionary = _state.get(h, {})
+		if bool(st.get("mission", not st.get("ambient", false))) or st.has("attached_to") or st.has("attach"):
+			return true
+		for o in _state:
+			if o != _player_handle and int(_state[o].get("vehicle", 0)) == h and entity(o) != null:
+				return true
+		return false
+	return false
+
+## ... and its handle goes as DELETE_ENTITY's, without freeing the node (VehicleUpkeep frees it over frames).
+func forget_vehicle(veh: Node) -> void:
+	for h in _entities.keys():
+		if is_same(_entities[h], veh):
+			_entities.erase(h)
+			delete_entity(h)
 
 ## SET_PED_INTO_VEHICLE / TASK_ENTER_VEHICLE on the player: the game seats the player (prologue1: Michael into the
 ## getaway car's driver seat after the switch). The driver's seat goes through VehicleDriver (instant: the script
@@ -1038,7 +1160,9 @@ func _check_jacks() -> void:
 
 func create_vehicle(model_hash: int, at: Vector3, heading: float) -> int:
 	var nm: String = _vehicle_models.get(model_hash & 0xFFFFFFFF, "")
-	if not model_loaded(model_hash):
+	# (12-24: an exported vehicle asked for a frame ago is made whether its template is in or not: a script that never
+	# asked HAS_MODEL_LOADED, or creates long after, must not get 0)
+	if not (_asked_before(model_hash) if nm != "" else model_loaded(model_hash)):
 		return 0
 	if nm == "" or not is_inside_tree():  # assume_assets, or headless: a logical vehicle
 		var n := Node3D.new()
@@ -1049,7 +1173,10 @@ func create_vehicle(model_hash: int, at: Vector3, heading: float) -> int:
 	var v := GtaVehicle.new()
 	v.name = "ScriptVehicle_" + nm
 	get_parent().add_child(v)
-	if not v.spawn(nm):
+	var made: Array = _veh_parts.get(nm, [{}])
+	_veh_parts.erase(nm)
+	_veh_wait.erase(nm)
+	if not v.spawn(nm, made[0]):
 		v.queue_free()
 		return 0
 	NativesWorld.set_gpos(v, at)
@@ -1144,9 +1271,59 @@ func vehicle_type(model_hash: int) -> String:
 func request_model(model_hash: int) -> void:
 	if not _requested.has(model_hash):
 		_requested[model_hash] = vm.frame
+	var nm: String = _vehicle_models.get(model_hash & 0xFFFFFFFF, "")
+	if nm != "" and stream_vehicles and not assume_assets and not OLD_VEHICLE_MODEL and is_inside_tree():
+		GtaVehicleModel._tpl_seen[nm] = Time.get_ticks_msec()   # (asked for: MemBudget's trim_idle leaves it)
+		if not _veh_wait.has(nm) and not GtaVehicleModel.has_template(nm):
+			_veh_wait[nm] = Time.get_ticks_msec()
+			GtaVehicleModel.request_template(nm)
+
+## (12-24) HAS_MODEL_LOADED said yes to a vehicle the frame after its REQUEST_MODEL, and CREATE_VEHICLE then parsed its
+## glb, read its textures and made its materials in that frame: 227-415 ms each on the headset. It says yes once
+## GtaVehicleModel's workers have the template and a set of parts (as the police's and the air traffic's cars), or
+## after VEHICLE_WAIT_MS. Headless and assume_assets runs: the next frame, as before. QC_OLD_VEHICLE_MODEL=1: as before.
+static var OLD_VEHICLE_MODEL := OS.get_environment("QC_OLD_VEHICLE_MODEL") == "1"
+const VEHICLE_WAIT_MS := 8000
+const VEHICLE_PARTS_KEEP_MS := 60000   ## parts no CREATE_VEHICLE took are freed after this
+var stream_vehicles := DisplayServer.get_name() != "headless"   ## (tests turn it on)
+var _veh_wait := {}    ## vehicle model -> msec it was asked for (until its template and parts are in)
+var _veh_parts := {}   ## vehicle model -> [parts (GtaVehicleModel.take_parts), msec], for its next CREATE_VEHICLE
+
+## Each frame before the scripts: takes in what the workers finished, also while no script asks (at most ~2 ms).
+func _poll_vehicle_models() -> void:
+	if not _veh_parts.is_empty():
+		_drop_vehicle_parts(VEHICLE_PARTS_KEEP_MS)
+	if _veh_wait.is_empty():
+		return
+	var t0 := Time.get_ticks_usec()
+	for nm: String in _veh_wait.keys():
+		if Time.get_ticks_usec() - t0 > 2000:
+			break
+		if not GtaVehicleModel.template_ready(nm):
+			continue
+		GtaVehicleModel.request_parts(nm)
+		var parts := GtaVehicleModel.take_parts(nm)
+		if parts.is_empty():
+			continue   # the parts job runs ({"failed": true}: made at the create, as before)
+		_veh_wait.erase(nm)
+		if parts.has("root"):
+			_drop_vehicle_parts(0, nm)
+			_veh_parts[nm] = [parts, Time.get_ticks_msec()]
+
+func _drop_vehicle_parts(older_ms: int, only := "") -> void:
+	for nm: String in _veh_parts.keys():
+		if (only == "" or nm == only) and Time.get_ticks_msec() - int(_veh_parts[nm][1]) >= older_ms:
+			GtaVehicleModel.RenderFree.free_node(_veh_parts[nm][0].get("root"))
+			_veh_parts.erase(nm)
+
+func _asked_before(model_hash: int) -> bool:
+	return _requested.has(model_hash) and _requested[model_hash] < vm.frame
 
 func model_loaded(model_hash: int) -> bool:
-	if not (_requested.has(model_hash) and _requested[model_hash] < vm.frame):
+	if not _asked_before(model_hash):
+		return false
+	var vm_name: String = _vehicle_models.get(model_hash & 0xFFFFFFFF, "")
+	if _veh_wait.has(vm_name) and Time.get_ticks_msec() - int(_veh_wait[vm_name]) < VEHICLE_WAIT_MS:
 		return false
 	if model_known(model_hash):
 		# a ped model is in once its default outfit's textures have streamed in (memory round 10-31: CREATE_PED read
@@ -1337,11 +1514,21 @@ func set_ped_component(h: int, c: int, d: int, t: int, palette: int) -> void:
 func player_body() -> VrBody:
 	return player.get("body") as VrBody if player != null else null
 
-## The player's outfit as the scripts set it (default drawables elsewhere), onto the VR body.
-func _player_outfit() -> void:
+## 12-24: the scripts dress the player one component a call (a respawn: 12, prologue1: 8), each a whole outfit rebuilt
+## (~0.2 s on the headset: the 1.6-2.8 s frames of 12-24). In a VM tick the calls only mark it; it is applied once, right
+## after the tick, before anything is drawn. QC_OLD_OUTFIT_EACH=1 (VrBody): at every call.
+var _in_vm_tick := false
+var _outfit_dirty := false
+
+## The player's outfit as the scripts set it (default drawables elsewhere), onto the VR body. now: in a VM tick too.
+func _player_outfit(now := false) -> void:
 	# the body as the player's character itself (its own skeleton), not another character's body in its outfit
 	if player != null and player.has_method("rebuild_body"):
 		player.call("rebuild_body", player_model)
+	if _in_vm_tick and not now and not VrBody.OLD_OUTFIT_EACH:
+		_outfit_dirty = true   # (the body itself is the character's at once: natives later in the tick may place it)
+		return
+	_outfit_dirty = false
 	var body := player_body()
 	if body == null or not ScriptPed.exists(player_model):
 		return
@@ -1529,7 +1716,7 @@ func change_player_ped(new_h: int) -> bool:
 		_player_last_vehicle = nveh
 	NativesMisc._const(vm, "PLAYER_PED_ID", new_h)
 	NativesMisc._const(vm, "GET_PLAYER_PED", new_h)
-	_player_outfit()
+	_player_outfit(true)
 	slog("[scripts] player switch at frame %d: %s (handle %d) -> %s (handle %d)" % [vm.frame, model_name(entity_model(old)), old, player_model, new_h])
 	return true
 
@@ -1562,8 +1749,20 @@ func cancel_sequence(h: int) -> void:
 	st.erase("sequence_step")
 	st.erase("seq_running")
 
+const TASKS_MAX := 8
+
 func give_task(h: int, task: Array) -> void:
-	entity_state(h).get_or_add("tasks", []).push_back(task)
+	var tasks: Array = entity_state(h).get_or_add("tasks", [])
+	tasks.push_back(task)
+	if h == 0 or OLD_HANDLES or tasks.size() <= TASKS_MAX:
+		return
+	# (12-24) a ped re-tasked for minutes kept every task it was ever given, and its list is walked each frame: only the
+	# newest and the latest sequence are ever read
+	var seq := -1
+	for i in tasks.size():
+		if tasks[i] is Array and tasks[i][0] == "sequence":
+			seq = i
+	entity_state(h)["tasks"] = [task] if seq < 0 or seq == tasks.size() - 1 else [tasks[seq], task]
 
 func open_sequence() -> int:
 	var id := _next_sequence
@@ -1677,6 +1876,8 @@ func map_object(model_hash: int, at: Vector3, radius: float) -> int:
 	n.rotation.y = deg_to_rad(float(p[3]))
 	h = register_entity(n, "object", YscVm.wrap32(model_hash))
 	entity_state(h)["ambient"] = true  # a map placement, no script's
+	_map_handles[h] = true
+	_active_n = -1
 	_map_objects[key] = h
 	return h
 
@@ -1919,8 +2120,10 @@ func stop_anim(h: int, dict: String, clip: String) -> void:
 func _advance_anims(delta: float) -> void:
 	for h in _state:
 		var st: Dictionary = _state[h]
+		if not st.has("anim_t"):
+			continue
 		var a: Array = st.get("anim", [])
-		if a.size() < 3 or a[2] >= 0 or not st.has("anim_t"):
+		if a.size() < 3 or a[2] >= 0:
 			continue
 		var length: float = st.get("anim_len", 0.0)
 		var t: float = st.anim_t + delta * st.anim_rate
@@ -2062,6 +2265,8 @@ func _apply_playback(veh: int) -> void:
 
 func _advance_playbacks(delta: float) -> void:
 	for h in _state.keys():
+		if not _state[h].has("playback"):
+			continue
 		var pb: Dictionary = _state[h].get("playback", {})
 		if pb.is_empty() or pb.paused:
 			continue

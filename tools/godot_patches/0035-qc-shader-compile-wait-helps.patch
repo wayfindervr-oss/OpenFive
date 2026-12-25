@@ -1,0 +1,89 @@
+QuestCity patch 0035 (12-24): waiting for a shader's compilation cannot lock the worker pool up.
+
+A shader whose code is in no shader cache is compiled by a WorkerThreadPool group ("ShaderCompilation"), and the thread
+that needs it waits in ShaderRD::_compile_version_end() with SceneShaderForwardMobile::singleton_mutex held. While
+meshes load, that is ShaderData::is_valid() (RenderForwardMobile::mesh_generate_pipelines); the pool's other threads want
+that mutex too: more mesh loads there, _create_pipeline and the render thread in get_shader_variant(). Once every pool thread is either the one waiting or blocked on the mutex, no thread is left to
+run the group: every thread sleeps for good, the loading screen stays. Seen on a Quest 3 at first starts with no cache
+(4 of 4 on qc28, 1 of 2 on qc27; tombstone of 12-24 11:02). Here the waiting thread first
+runs the group's elements that nobody has begun (WorkerThreadPool::help_group_task), then waits for those under way.
+diff --git a/core/object/worker_thread_pool.cpp b/core/object/worker_thread_pool.cpp
+index 84b9237..dfe0ef7 100644
+--- a/core/object/worker_thread_pool.cpp
++++ b/core/object/worker_thread_pool.cpp
+@@ -715,6 +715,7 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
+ 
+ 	} else {
+ 		group->tasks_used = p_tasks;
++		group->template_userdata = p_template_userdata; // QuestCity patch 0035.
+ 		tasks_posted = (Task **)alloca(sizeof(Task *) * p_tasks);
+ 		for (int i = 0; i < p_tasks; i++) {
+ 			Task *task = task_allocator.alloc();
+@@ -761,6 +762,35 @@ bool WorkerThreadPool::is_group_task_completed(GroupID p_group) const {
+ 	return (*groupp)->completed.is_set();
+ }
+ 
++// QuestCity patch 0035: the one about to wait for a template group runs the elements nobody has begun. Only that caller
++// may use it, before wait_for_group_task_completion(): it counts as a user of the group, so the group outlives this call;
++// the user data outlives every element claimed here (it goes with the last completed one).
++void WorkerThreadPool::help_group_task(GroupID p_group) {
++#ifdef THREADS_ENABLED
++	task_mutex.lock();
++	Group **groupp = groups.getptr(p_group);
++	Group *group = groupp ? *groupp : nullptr;
++	task_mutex.unlock();
++	if (!group || !group->template_userdata) {
++		return;
++	}
++	BaseTemplateUserdata *userdata = group->template_userdata;
++	while (true) {
++		uint32_t work_index = group->index.postincrement();
++		if (work_index >= group->max) {
++			break;
++		}
++		userdata->callback_indexed(work_index);
++		if (group->completed_index.increment() == group->max) {
++			memdelete(userdata);
++			group->done_semaphore.post();
++			group->completed.set_to(true);
++			break;
++		}
++	}
++#endif
++}
++
+ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
+ #ifdef THREADS_ENABLED
+ 	task_mutex.lock();
+diff --git a/core/object/worker_thread_pool.h b/core/object/worker_thread_pool.h
+index 808be67..8cfaac2 100644
+--- a/core/object/worker_thread_pool.h
++++ b/core/object/worker_thread_pool.h
+@@ -69,6 +69,7 @@ private:
+ 		SafeFlag completed;
+ 		SafeNumeric<uint32_t> finished;
+ 		uint32_t tasks_used = 0;
++		BaseTemplateUserdata *template_userdata = nullptr; // QuestCity patch 0035: for help_group_task().
+ 	};
+ 
+ 	struct Task {
+@@ -266,6 +267,7 @@ public:
+ 	uint32_t get_group_processed_element_count(GroupID p_group) const;
+ 	bool is_group_task_completed(GroupID p_group) const;
+ 	void wait_for_group_task_completion(GroupID p_group);
++	void help_group_task(GroupID p_group); // QuestCity patch 0035.
+ 
+ 	_FORCE_INLINE_ int get_thread_count() const {
+ #ifdef THREADS_ENABLED
+diff --git a/servers/rendering/renderer_rd/shader_rd.cpp b/servers/rendering/renderer_rd/shader_rd.cpp
+index a9739f2..c3c7efa 100644
+--- a/servers/rendering/renderer_rd/shader_rd.cpp
++++ b/servers/rendering/renderer_rd/shader_rd.cpp
+@@ -741,6 +741,7 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
+ 		return;
+ 	}
+ 	WorkerThreadPool::GroupID group_task = p_version->group_compilation_tasks[p_group];
++	WorkerThreadPool::get_singleton()->help_group_task(group_task); // QuestCity patch 0035: the pool may be waiting for our locks.
+ 	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+ 	p_version->group_compilation_tasks.write[p_group] = 0;
+ 

@@ -22,12 +22,14 @@ that takes most of a day.
 
 ## Performance
 
-* **The frame rate drops below 72 when it gets busy.** These are averages from a few test runs on a Quest 3 at the
-  Normal preset: about 70 fps standing in the city, 46 to 53 fps firing a rifle or pistol by day and 42 to 48 fps by
-  night, 52 to 53 fps driving by day and 41 to 45 fps driving by night. The headset smooths this out, but you will
-  notice it in shoot-outs and in the city at night.
-* **Short freezes remain.** Now and then a frame takes 0.1 to 0.2 seconds, for example at the first shot, when the
-  first police car arrives, or when a random event starts nearby.
+* **The frame rate drops below 72 when it gets busy.** These are averages from test runs on a Quest 3 at the Normal
+  preset: about 65 to 70 fps standing in the city, 41 to 59 fps firing a rifle by day, 45 to 50 fps driving in the
+  city by day, and 41 to 48 fps driving or shooting at night. The headset smooths this out, but you will notice it in
+  shoot-outs and in the city at night. In a 28-minute test session the frame rate at the end was about the same as at
+  the start. Longer sessions haven't been measured.
+* **Short freezes remain.** Now and then a frame takes 0.1 to 0.2 seconds, for example when the first police car arrives
+  or when a random event starts nearby. Starting the story still has pauses of 0.4 to 1 second in and just after its
+  first scene.
 
 ## Platform
 

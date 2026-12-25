@@ -246,6 +246,9 @@ func _process_body(delta: float) -> void:
 	if radio != null:
 		radio.hour = m / 60  # DJ time-of-day lines (applies to songs scheduled from now on)
 	_hook(delta)
+	if wheel == null and not OLD_WHEEL_LATE and not _world_up() and GfxLibrary.has_movie("hud") \
+			and (_manifest_task < 0 or WorkerThreadPool.is_task_completed(_manifest_task)):   # (its station list: manifest())
+		_ensure_wheel()
 	_radio_input(delta)
 	_swap_player_engine()
 	_place_wheel()
@@ -256,6 +259,8 @@ func _process_body(delta: float) -> void:
 		_traffic_t = 0.25
 		var te := Time.get_ticks_usec()
 		_update_traffic_engines()
+		if listener != null:
+			EngineAudio.arbitrate(listener.global_position, _seated_vehicle())
 		FrameProbe.add("audio.engines", Time.get_ticks_usec() - te)
 	var tw := Time.get_ticks_usec()
 	_update_world(delta)
@@ -686,6 +691,9 @@ func _on_exited(v: Node) -> void:
 			if q != null:
 				q.call("play_sound", "door_close"))
 	engine_off_on_exit(v)
+	var hfx := v.get_node_or_null("VehicleSfx") if is_instance_valid(v) else null
+	if hfx != null:
+		hfx.set("horn", false)   # (12-24: held while getting out, it went on for good)
 	if is_instance_valid(v) and not _left.has(v):
 		_left.append(v)
 
@@ -767,8 +775,16 @@ func _follow_playing() -> void:
 		_shown_track = id
 		_show_playing()
 
+## (12-24) The wheel is built behind the loading screen, hidden and its movie paused (_process_body): its first opening
+## made it in the frame (a second hud movie: 132-138 ms on the headset, once a session). QC_OLD_WHEEL_LATE=1: as before,
+## as it also is without a loading screen.
+static var OLD_WHEEL_LATE := OS.get_environment("QC_OLD_WHEEL_LATE") == "1"
+
 func _ensure_wheel() -> void:
 	if wheel != null:
+		_fit_wheel()
+		if wheel.stations != wheel_station_names():
+			wheel.set_stations(wheel_station_names())
 		return
 	wheel = Wheel.new()
 	wheel.name = "RadioWheel"
@@ -785,11 +801,17 @@ func _ensure_wheel() -> void:
 		layer.layer = 50
 		add_child(layer)
 		layer.add_child(wheel)
-		var vs := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(1280, 720)
-		var s := vs.y / 720.0
-		wheel.scale = Vector2(s, s)
-		wheel.position = Vector2((vs.x - 720.0 * s) * 0.5, 0.0)
+		_fit_wheel()
 	wheel.set_stations(wheel_station_names())
+
+## The desktop's wheel over the window as it is now (it may have been resized since the load).
+func _fit_wheel() -> void:
+	if wheel_panel != null:
+		return
+	var vs := get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(1280, 720)
+	var s := vs.y / 720.0
+	wheel.scale = Vector2(s, s)
+	wheel.position = Vector2((vs.x - 720.0 * s) * 0.5, 0.0)
 
 ## The VR panel the wheel is drawn on (720 x 720 px on WHEEL_SIZE_M), drawn over the world, as the game draws the wheel
 ## over the screen: at 1.2 m the 0.8 m panel reaches behind the windscreen, the dashboard and the pillars (the 10-20
@@ -979,7 +1001,7 @@ func _on_user_music_scanned(count: int) -> void:
 	print("[audio] Self Radio: %d tracks in %s (%d skipped; scan %s ms, %s files listed, %s read, %s unchanged%s)" % [
 		count, lib.folder, lib.skipped.size(), st.get("ms", "?"), st.get("files", "?"), st.get("read", "?"),
 		st.get("cached", "?"), ("; " + str(st["error"])) if not str(st.get("error", "")).is_empty() else ""])
-	if wheel != null:
+	if wheel != null and wheel.stations != wheel_station_names():   # (12-24: the wheel is there from the load on; the same list: nothing to draw)
 		wheel.set_stations(wheel_station_names())
 	if SelfRadio.level_on():
 		lib.measure_pending()   # (the Volume Match: new tracks' loudness, on a low-priority thread)
@@ -1026,6 +1048,8 @@ func _update_traffic_engines() -> void:
 	update_traffic(_traffic, listener.global_position, _engines, TRAFFIC_ENGINES, TRAFFIC_RANGE, _seated_vehicle(),
 		TRAFFIC_DISTANT, TRAFFIC_DISTANT_RANGE, true)
 
+static var OLD_PARKED_ENGINES := OS.get_environment("QC_OLD_PARKED_ENGINES") == "1"
+
 ## The traffic layer (also audio_render's --population rows): the NPC engine + GtaVehicleSfx (NPC
 ## road noise, tyres) on the `max_n` nearest running traffic vehicles within `range_m`, and the cheap
 ## GtaEngineDistant loop on the next `distant_n` within `distant_range`; taken off the others.
@@ -1034,9 +1058,15 @@ static func update_traffic(traffic: Node, lp: Vector3, engines: Dictionary, max_
 		distant_n: int = 0, distant_range: float = 0.0, spread := false) -> void:
 	var near: Array = []
 	var reach := maxf(range_m, distant_range)
+	# (12-24) a parked car's engine is off: they took the engine slots from the cars driving by, and a synthesised idle
+	# each (frozen = "running" for the traffic's). QC_OLD_PARKED_ENGINES=1: as before
+	var parked := {}
+	if not OLD_PARKED_ENGINES and "parked_cars" in traffic:
+		for ag in traffic.get("parked_cars"):
+			parked[ag.car] = true
 	for c in traffic.get_children():
 		# (traffic cars are moved by their manager with processing off: visible = in use)
-		if not (c is GtaVehicle) or not c.visible:
+		if not (c is GtaVehicle) or not c.visible or parked.has(c):
 			continue
 		var d := (c as Node3D).global_position.distance_to(lp)
 		if d < reach and engines.has(str(c.model_name)):

@@ -40,8 +40,20 @@ const CAP_DOME := 0.006        ## m: the cap's centre out of the rim's plane
 const PROFILE_BINS := 16
 const PROFILE_SPAN := Vector2(-0.012, 0.012)   ## m along the forearm from the wrist joint: where the skin is measured
 
-## mesh instance id -> stripped ArrayMesh (or the mesh itself when nothing is cut)
+## content key -> stripped ArrayMesh (false: nothing to cut); 12-24: also "profile/<hand mesh>" -> _hand_profile's answer
+## and "sleeved/<mesh>/<hand mesh>" -> _sleeved's
 static var _cache: Dictionary = {}
+## 12-24: every outfit apply went over all the vertices of the hands and of each component again, before the cut's cache
+## was asked (most of the ~0.2 s an apply cost on the headset). QC_OLD_HANDS_MEMO=1: as before.
+static var OLD_MEMO := OS.get_environment("QC_OLD_HANDS_MEMO") == "1"
+static var vertex_passes := 0   ## (tests) loops over a mesh's vertices so far
+
+## A mesh by content: its name, bounds and surface lengths.
+static func _mesh_key(m: Mesh) -> String:
+	var key := "%s/%s" % [m.resource_name, m.get_aabb()]
+	for s in m.get_surface_count():
+		key += "/%d" % (m as ArrayMesh).surface_get_array_len(s)
+	return key
 
 ## `src` (the full mesh of `mi`, skinned to `skel` through mi.skin) without its arms; `src` itself when it has no
 ## arm skin to cut.
@@ -53,7 +65,7 @@ static func hands_only_mesh_of(mi: MeshInstance3D, src: Mesh, skel: Skeleton3D) 
 	var profile := {} if is_hand else _hand_profile(mi, skel)
 	var cuff := CUFF_HAND_SLOT
 	if not is_hand:
-		cuff = CUFF_SLEEVE if _sleeved(src as ArrayMesh, mi.skin, skel, profile) else CUFF
+		cuff = CUFF_SLEEVE if _sleeved_memo(src as ArrayMesh, mi.skin, skel, profile) else CUFF
 		if OS.has_environment("QC_CUFF"):
 			cuff = float(OS.get_environment("QC_CUFF"))
 	# by content, not instance: a body rebuilt for the same ped (Player.rebuild_body, a story switch) reloads its glb
@@ -64,16 +76,25 @@ static func hands_only_mesh_of(mi: MeshInstance3D, src: Mesh, skel: Skeleton3D) 
 	if _cache.has(key):
 		var c: Variant = _cache[key]
 		return c if c is Mesh else src   # false: nothing to cut
-	if _cache.size() > 96:
+	if _cache.size() > 192:   # (96 before the profile and sleeve answers lay in it too)
 		_cache.clear()
 	var out := _strip(src as ArrayMesh, mi.skin, skel, cuff, profile)
 	_cache[key] = out if out != src else false
 	return out
 
+static func _sleeved_memo(src: ArrayMesh, skin: Skin, skel: Skeleton3D, profile: Dictionary) -> bool:
+	if OLD_MEMO or profile.is_empty():
+		return _sleeved(src, skin, skel, profile)
+	var key := "sleeved/%s/%s" % [_mesh_key(src), profile.get("mesh", "")]
+	if not _cache.has(key):
+		_cache[key] = _sleeved(src, skin, skel, profile)
+	return _cache[key]
+
 ## Whether the component's forearms are in sleeves (see SLEEVE_SHARE); false without the hand's skin profile.
 static func _sleeved(src: ArrayMesh, skin: Skin, skel: Skeleton3D, profile: Dictionary) -> bool:
 	if profile.is_empty():
 		return false
+	vertex_passes += 1
 	var info := _arm_binds(skin, skel)
 	var joints: Dictionary = info["joints"]
 	var over := 0
@@ -132,7 +153,19 @@ static func _hand_profile(mi: MeshInstance3D, skel: Skeleton3D) -> Dictionary:
 	var hm: Mesh = hand.get_meta(&"qc_full_mesh", hand.mesh)
 	if not (hm is ArrayMesh):
 		return {}
-	var info := _arm_binds(hand.skin, skel)
+	var memo := "profile/" + _mesh_key(hm)
+	if not OLD_MEMO and _cache.has(memo):
+		return _cache[memo]
+	var out := _hand_profile_of(hm as ArrayMesh, hand.skin, skel)
+	if not out.is_empty():
+		out["mesh"] = memo
+	if not OLD_MEMO:
+		_cache[memo] = out
+	return out
+
+static func _hand_profile_of(hm: ArrayMesh, skin: Skin, skel: Skeleton3D) -> Dictionary:
+	vertex_passes += 1
+	var info := _arm_binds(skin, skel)
 	var side_of: PackedInt32Array = info["side"]
 	var joints: Dictionary = info["joints"]
 	var out := {}
@@ -140,8 +173,8 @@ static func _hand_profile(mi: MeshInstance3D, skel: Skeleton3D) -> Dictionary:
 		var rad := PackedFloat32Array()
 		rad.resize(PROFILE_BINS)
 		out[s] = rad
-	for si in (hm as ArrayMesh).get_surface_count():
-		var arrays := (hm as ArrayMesh).surface_get_arrays(si)
+	for si in hm.get_surface_count():
+		var arrays := hm.surface_get_arrays(si)
 		var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 		var bones = arrays[Mesh.ARRAY_BONES]
 		var weights = arrays[Mesh.ARRAY_WEIGHTS]
@@ -237,6 +270,7 @@ static func _arm_binds(skin: Skin, skel: Skeleton3D) -> Dictionary:
 static func _strip(src: ArrayMesh, skin: Skin, skel: Skeleton3D, cuff: float, profile := {}) -> Mesh:
 	if src.get_blend_shape_count() > 0:
 		return src   # (the head: no arm skin)
+	vertex_passes += 1
 	var info := _arm_binds(skin, skel)
 	var side_of: PackedInt32Array = info["side"]
 	var joints: Dictionary = info["joints"]

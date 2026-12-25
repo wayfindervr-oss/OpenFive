@@ -363,8 +363,8 @@ static func _install_entities(vm, host) -> void:
 	vm.register("IS_PED_MODEL", func(v, _t, a: Array) -> Variant:
 		return 1 if host.entity_model(v.as_int(a[0])) == v.as_int(a[1]) else 0)
 
-	vm.register("CREATE_VEHICLE", func(v, _t, a: Array) -> Variant:
-		return host.create_vehicle(v.as_int(a[0]), to_godot(v.as_float(a[1]), v.as_float(a[2]), v.as_float(a[3])), v.as_float(a[4])))
+	vm.register("CREATE_VEHICLE", func(v, t, a: Array) -> Variant:
+		return host.own(host.create_vehicle(v.as_int(a[0]), to_godot(v.as_float(a[1]), v.as_float(a[2]), v.as_float(a[3])), v.as_float(a[4])), t))
 	vm.register("DELETE_VEHICLE", func(v, t, a: Array) -> Variant:
 		host.delete_entity(v.as_int(v.load_ptr(t, a[0])))
 		v.store_ptr(t, a[0], 0)

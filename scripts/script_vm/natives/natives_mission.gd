@@ -61,13 +61,13 @@ static func _cutscenes(vm, host) -> void:
 
 # -- PED / WEAPON / TASK ------------------------------------------------------------
 static func _peds(vm, host) -> void:
-	var create_ped := func(v, _t, a: Array) -> Variant:
-		return host.create_ped(v.as_int(a[1]), NativesWorld.to_godot(v.as_float(a[2]), v.as_float(a[3]), v.as_float(a[4])), v.as_float(a[5]))
+	var create_ped := func(v, t, a: Array) -> Variant:
+		return host.own(host.create_ped(v.as_int(a[1]), NativesWorld.to_godot(v.as_float(a[2]), v.as_float(a[3]), v.as_float(a[4])), v.as_float(a[5])), t)
 	vm.register("CREATE_PED", create_ped)
-	vm.register("CREATE_PED_INSIDE_VEHICLE", func(v, _t, a: Array) -> Variant:
+	vm.register("CREATE_PED_INSIDE_VEHICLE", func(v, t, a: Array) -> Variant:
 		var veh: Node3D = host.entity(v.as_int(a[0]))
 		var at := NativesWorld.gpos(veh) if veh != null else Vector3.ZERO
-		var h: int = host.create_ped(v.as_int(a[2]), at, 0.0)
+		var h: int = host.own(host.create_ped(v.as_int(a[2]), at, 0.0), t)
 		if h != 0:
 			host.entity_state(h)["vehicle"] = v.as_int(a[0])
 			host.entity_state(h)["last_vehicle"] = v.as_int(a[0])
@@ -78,10 +78,10 @@ static func _peds(vm, host) -> void:
 		v.store_ptr(t, a[0], 0)
 		return null)
 	# CREATE_OBJECT(model, x, y, z, network, script host object, dynamic) and _NO_OFFSET
-	vm.register("CREATE_OBJECT", func(v, _t, a: Array) -> Variant:
-		return host.create_object(v.as_int(a[0]), NativesWorld.to_godot(v.as_float(a[1]), v.as_float(a[2]), v.as_float(a[3])), true))
-	vm.register("CREATE_OBJECT_NO_OFFSET", func(v, _t, a: Array) -> Variant:
-		return host.create_object(v.as_int(a[0]), NativesWorld.to_godot(v.as_float(a[1]), v.as_float(a[2]), v.as_float(a[3]))))
+	vm.register("CREATE_OBJECT", func(v, t, a: Array) -> Variant:
+		return host.own(host.create_object(v.as_int(a[0]), NativesWorld.to_godot(v.as_float(a[1]), v.as_float(a[2]), v.as_float(a[3])), true), t))
+	vm.register("CREATE_OBJECT_NO_OFFSET", func(v, t, a: Array) -> Variant:
+		return host.own(host.create_object(v.as_int(a[0]), NativesWorld.to_godot(v.as_float(a[1]), v.as_float(a[2]), v.as_float(a[3]))), t))
 	# FORCE_ROOM_FOR_ENTITY(entity, interior, room hash): the interior room the entity draws in (kept as state)
 	vm.register("FORCE_ROOM_FOR_ENTITY", func(v, _t, a: Array) -> Variant:
 		host.entity_state(v.as_int(a[0]))["room"] = [v.as_int(a[1]), v.as_int(a[2])]

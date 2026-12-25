@@ -198,3 +198,10 @@ Release 0.1 (12-23): `tools/godot_patches/0032-qc-pipeline-cache-size.patch` mod
 `tools/godot_patches/0033-qc-pipeline-cache-no-lock.patch` (`servers/rendering/rendering_device.cpp`): that cache is
 measured and copied on a worker thread without the RenderingDevice's lock. Same terms: diffs against the tree, context
 lines only.
+
+Release 0.1 (12-24): `tools/godot_patches/0034-qc-dependency-unhook-release.patch`
+(`servers/rendering/storage/utilities.cpp`): a freed mesh or material forgets the instances that hold it in release builds
+too; `tools/godot_patches/0035-qc-shader-compile-wait-helps.patch` (`core/object/worker_thread_pool.cpp` / `.h`,
+`servers/rendering/renderer_rd/shader_rd.cpp`): the thread that waits for a shader's compilation runs it. Same terms:
+diffs against the tree, context lines only. The engine asset also holds a Windows editor built from the same source with
+our shader patches: it exports the APK, so that the shaders it bakes are those the engine looks for.

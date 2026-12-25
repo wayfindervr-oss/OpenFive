@@ -249,6 +249,10 @@ var script_model := ""                 ## ped model of the script outfit ("" = t
 var _script_player: AnimationPlayer
 var _script_face: AnimationPlayer
 var _script_meshes := []
+var _script_outfit := {}               ## the outfit _script_meshes are (apply_script_outfit)
+## 12-24: QC_OLD_OUTFIT_EACH=1: every apply rebuilds, and ScriptHost applies at each SET_PED_COMPONENT_VARIATION
+static var OLD_OUTFIT_EACH := OS.get_environment("QC_OLD_OUTFIT_EACH") == "1"
+static var outfit_applies := 0         ## (tests) outfits built so far
 var _script_clip := ""
 var _script_face_clip := ""
 
@@ -259,6 +263,12 @@ var _script_face_clip := ""
 func apply_script_outfit(model: String, outfit: Dictionary) -> bool:
 	if avatar == null or not ScriptPed.exists(model):
 		return false
+	# 12-24: the outfit it already wears (the scripts set the same clothes again at a respawn and a mission restart)
+	if not OLD_OUTFIT_EACH and model == script_model and outfit == _script_outfit \
+			and _script_meshes.all(func(m: Variant) -> bool: return is_instance_valid(m)):
+		return true
+	outfit_applies += 1
+	var t0 := Time.get_ticks_usec()
 	# The outgoing parts give up their names first. They stay in the tree until the end of the frame (queue_free), and
 	# the scripts set an outfit one component at a time (free roam: a dozen SET_PED_COMPONENT_VARIATIONs in one frame,
 	# each a re-apply): a new part added under a name still taken was renamed "@MeshInstance3D@n", and every check
@@ -286,6 +296,7 @@ func apply_script_outfit(model: String, outfit: Dictionary) -> bool:
 		_skin_bound(mi as MeshInstance3D, false)   # (hidden for good: the scripts' outfit replaces the default parts)
 	_script_meshes = meshes
 	script_model = model
+	_script_outfit = outfit.duplicate(true)
 	for mi in meshes:
 		var slot := String(mi.name).get_slice("_", 0)
 		if first_person and slot in PedAvatar.FIRST_PERSON_HIDDEN:
@@ -293,6 +304,7 @@ func apply_script_outfit(model: String, outfit: Dictionary) -> bool:
 	set_hands_only(hands_only)
 	if head_in_car_hidden:
 		set_head_in_car(true)   # (the outfit's own head meshes too)
+	FrameProbe.add("player.outfit", Time.get_ticks_usec() - t0)
 	return true
 
 ## Poses the body at t seconds of an exported clip (face at face_t of its baked facial

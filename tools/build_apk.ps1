@@ -158,6 +158,20 @@ if (-not (Test-Path $apk)) { Step "EXPORT FAILED"; exit 1 }
 Step "APK $apk $((Get-Item $apk).Length)"
 $bk = Select-String "$B\apk_${Commit}_export.log" -Pattern "Started Baking shaders \((\d+)" | Select -First 1
 if ($bk) { Step "shader baker: $($bk.Matches[0].Groups[1].Value) variant compiles baked" } else { Step "SHADER BAKER DID NOT RUN (export without a renderer?)" }
+# (12-24) the baked scene shaders must be the ones the engine in the APK looks for: a stock editor's have other groups
+# and the headset then compiled every shader itself, in play (0.1's first rifle: 2 s)
+if ($CustomEngine) {
+	$tcf = Join-Path $PSScriptRoot "..\release\toolchain.json"
+	$groups = if (Test-Path $tcf) { @((Get-Content $tcf -Raw | ConvertFrom-Json).engine_assets.shader_groups | Where-Object { $_ }) } else { @() }
+	Add-Type -AssemblyName System.IO.Compression.FileSystem
+	$z = [IO.Compression.ZipFile]::OpenRead($apk)
+	try { $names = @($z.Entries | Where-Object { $_.FullName -match "SceneForwardMobileShaderRD/([0-9a-f]{8})" } | ForEach-Object { $_.FullName }) } finally { $z.Dispose() }
+	foreach ($g in $groups) {
+		$n = @($names | Where-Object { $_ -match "SceneForwardMobileShaderRD/$g" }).Count
+		Step "baked scene shaders in the headset's group ${g}: $n"
+		if ($n -eq 0) { Step "WRONG EXPORT EDITOR ($G): its baked shaders are not the engine's (QC_GODOT)"; exit 1 }
+	}
+}
 # memory round 5: what install -r needs, read from the file (no device): the certificate, debuggable, release libraries;
 # release round 1: no game data in the APK (the allowlist check against this project's files)
 $ck = @("-Apk", $apk, "-Project", $W)

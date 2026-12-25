@@ -195,13 +195,23 @@ static func load_glb(rel: String) -> Node3D:
 		return null
 	if not _models.has(rel):
 		var t0 := Time.get_ticks_usec()
+		main_parses += 1
 		var n := _parse_glb(rel)
 		if n == null:
 			return null
 		_store(rel, n)
-		print("[weapons] model %s parsed on the main thread in %.0f ms" % [rel, (Time.get_ticks_usec() - t0) / 1000.0])
+		print("[weapons] model %s parsed on the main thread in %.0f ms (%s)" % [rel, (Time.get_ticks_usec() - t0) / 1000.0, _asked_by()])
 	_models_used[rel] = Time.get_ticks_msec()
 	return _clone(rel)
+
+static var main_parses := 0   ## reads of a model in the frame that needed it (tests; each prints its caller)
+
+## Who asked for the model being parsed: the calls above load_glb, nearest first (12-24: the log did not say).
+static func _asked_by() -> String:
+	var out := PackedStringArray()
+	for f: Dictionary in get_stack().slice(2, 6):
+		out.append("%s:%d %s" % [str(f["source"]).get_file(), int(f["line"]), f["function"]])
+	return " < ".join(out) if not out.is_empty() else "caller unknown"
 
 ## Play-session hitches (11-10 night): a model's copy was Node.duplicate() of its template: duplicate reads every
 ## node's property list, and a GeometryInstance3D's list asks the renderer for its instance uniforms, a call that
@@ -243,6 +253,7 @@ static var _models: Dictionary = {}       ## rel -> Node3D template (outside the
 static var _models_used: Dictionary = {}  ## rel -> msec
 static var _pre_queue: Array = []         ## rels for the worker
 static var _pre_out: Array = []           ## worker -> main: [rel, Node3D or null]
+static var _pre_now := ""                 ## the rel the worker parses now
 static var _pre_mutex := Mutex.new()
 static var _pre_task := -1
 static var _no_cache := OS.get_environment("QC_WEAPON_CACHE") == "0"
@@ -282,12 +293,18 @@ const PRESSURE_KEEP := [MODEL_CACHE_MAX, 6, 3]
 static func trim_cache(pressure: int) -> int:
 	return _trim_to(int(PRESSURE_KEEP[clampi(pressure, 0, 2)]), 60000)
 
-## Queues models (relative glb paths) for the worker; already cached or queued ones are skipped.
-static func preload_models(rels: Array) -> void:
+## Queues models (relative glb paths) for the worker; already cached or queued ones are skipped. `first`: ahead of the
+## queue (a ped waits for its gun behind the weapon wheel's models otherwise).
+static func preload_models(rels: Array, first := false) -> void:
 	_commit_preloaded()
 	_pre_mutex.lock()
 	for r in rels:
-		if not _models.has(r) and not _pre_queue.has(r):
+		if _models.has(r) or r == _pre_now or _pre_out.any(func(it: Array) -> bool: return it[0] == r):
+			continue   # (12-24: also the one being parsed: a caller asking again had it parsed twice)
+		if first:
+			_pre_queue.erase(r)
+			_pre_queue.push_front(r)
+		elif not _pre_queue.has(r):
 			_pre_queue.append(r)
 	var start := _pre_task < 0 and not _pre_queue.is_empty()
 	_pre_mutex.unlock()
@@ -315,6 +332,7 @@ static func _pre_worker() -> void:
 			_pre_mutex.unlock()
 			return
 		var rel: String = _pre_queue.pop_front()
+		_pre_now = rel
 		_pre_mutex.unlock()
 		var n := _parse_glb(rel)
 		# (play-session hitches 11-10 night: packed here when the renderer has its own thread; with one thread the pack's
@@ -322,6 +340,7 @@ static func _pre_worker() -> void:
 		var ps: PackedScene = _pack(n) if n != null and not OLD_WEAPON_DUP and RenderThread.separate else null
 		_pre_mutex.lock()
 		_pre_out.append([rel, n, ps])
+		_pre_now = ""
 		_pre_mutex.unlock()
 
 ## Main thread: the worker's finished models into the cache (called from load_glb / preload_models / tick).
@@ -370,6 +389,24 @@ static func models_ready(rels: Array) -> bool:
 	for r in rels:
 		if not _models.has(r) and not _failed.has(r):
 			return false
+	if not OLD_GUN_ARM:
+		# (12-24) a model just confirmed counts as used now: it was the oldest, and the next one dropped, before its use
+		for r in rels:
+			if _models.has(r):
+				_models_used[r] = Time.get_ticks_msec()
+	return true
+
+## (12-24) A ped's gun is never parsed in the frame that arms it (135 ms on the headset: an officer made after the cache
+## had dropped the pistol): true while its model is still read on the worker (asked for here, ahead of the queue): the
+## caller attaches it when this turns false, or after GUN_LATE_MS, parsed then as before. False outside the game (a test
+## without frames). QC_OLD_GUN_ARM=1: as before.
+const GUN_LATE_MS := 5000
+static var OLD_GUN_ARM := OS.get_environment("QC_OLD_GUN_ARM") == "1"
+
+static func gun_wait(rel: String) -> bool:
+	if OLD_GUN_ARM or _no_cache or not FrameProbe.installed or models_ready([rel]):
+		return false
+	preload_models([rel], true)
 	return true
 
 ## Main thread, once per frame (PlayerWeapons): commits finished preloads.

@@ -219,6 +219,7 @@ func _apply() -> void:
 	var pop := get_parent().get_node_or_null("Population")
 	var traffic: Object = pop.get("traffic") if pop != null else null
 	var keep: Dictionary = traffic.get("_pool") if traffic != null and traffic.get("_pool") is Dictionary else {}
+	CutsceneData._reap()   # (a finished cutscene's let-go read holds its data)
 	trims += _count("vehicle models", GtaVehicleModel.trim_idle(get_tree(), 180000 if pressure == 0 else (60000 if pressure == 1 else 30000), keep))
 	var qw := get_parent().get_node_or_null("QuestWorld")
 	var sm: Node = qw.get("streamer") if qw != null else null

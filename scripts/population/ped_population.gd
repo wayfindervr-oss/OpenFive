@@ -79,6 +79,21 @@ var _pool := {}          ## outfit dir -> [AmbientPed]
 const POOL_MAX := 40
 const OUTFIT_IDLE_S := 90.0
 const OUTFIT_IDLE_PRESSURE_S := 20.0
+## No peds after ten minutes (12-24, the headset's long day: pedestrians 26 -> 21 -> 0 at the same spot, then none
+## anywhere for the rest of the session; built outfits 53 -> 4). trim_pool drops an outfit idle for 20 s under memory
+## pressure (the state of every long session: over the 5.0 GB line from the fourth minute on), and _preload_more built a
+## dropped outfit again only ONCE a session (_asked): the second drop was for good, until no outfit of any zone was
+## left, for walkers, scenario peds and drivers alike, and the spawn pass drew in vain four times a second. Now:
+##   * an outfit is asked for whenever a spawn wants it and it is not built (_preload_more);
+##   * the trim does not take what the spawns draw from: the current slot's outfits stay at pressure 1 (at most 32
+##     outfits in any zone's slot of the export, 8 in the median one; ~2 MB each on the headset), at pressure 2 the
+##     SLOT_KEEP_HARD last used of them, and no more than those are asked for again (_choose_outfit). Elsewhere's
+##     outfits go as before; out of pressure they go first. Under pressure an outfit built and never made into a ped
+##     goes too (it was held for good; now that outfits come back, they would add up).
+## QC_OLD_PED_ASK_ONCE=1: asked for once a session, the trim takes any idle outfit, as before.
+static var OLD_ASK_ONCE := OS.get_environment("QC_OLD_PED_ASK_ONCE") == "1"
+const SLOT_KEEP_HARD := 12   ## CHOSEN: about one outfit a wanderer (max_wander 14)
+const HARD_TOTAL := 24       ## CHOSEN: all lists together (scenario sets and gangs draw from their own)
 var _dir_used := {}      ## outfit dir -> msec last acquired or seen walking
 var _free_peds: Array = []   ## pooled peds being freed, a few nodes per tick
 var _evict_dirs: Array = []  ## outfits whose template goes once their peds are freed
@@ -261,15 +276,19 @@ var preload_done := false
 static var PRELOAD_ALL := OS.get_environment("QC_PED_PRELOAD_ALL") == "1"
 var _want_more := {}   ## outfit dir -> model: wanted by a spawn, not built
 static var _variants_warm := false
-var _asked := {}       ## outfit dirs already handed to a preload (once each)
+var _asked := {}       ## outfit dirs handed to a preload by _preload_more so far (OLD_ASK_ONCE: never a second time)
+var _built := {}       ## outfit dirs whose template a preload here has built and the trim has not dropped
+var outfits_asked := 0 ## (measurement, tests) outfits asked for by _preload_more, the repeats included
 
 func _preload_more() -> void:
 	if _want_more.is_empty() or not preload_done or _pre_task >= 0:
 		return
 	_pre_specs.clear()
 	for dir in _want_more:
-		if not _asked.has(dir) and not AmbientPed.has_template(dir):
+		# (once a session each: OLD_ASK_ONCE. A build that failed is kept as an empty template, so it is not asked again)
+		if not (OLD_ASK_ONCE and _asked.has(dir)) and not AmbientPed.has_template(dir):
 			_asked[dir] = true
+			outfits_asked += 1
 			_pre_specs.append([dir, _want_more[dir]])
 	_want_more.clear()
 	if _pre_specs.is_empty():
@@ -433,6 +452,7 @@ func _commit_preloads() -> void:
 			AmbientPed.warm_textures(it[2])   # loads hit the cache now (see _textures_in)
 			var tt := Time.get_ticks_usec()
 			AmbientPed.commit_template(it[1], it[2])
+			_built[it[1]] = true
 			FrameProbe.add("commit.warm", tt - tw)
 			FrameProbe.add("commit.template", Time.get_ticks_usec() - tt)
 	if not defer.is_empty():
@@ -734,6 +754,7 @@ func _choose_outfit(choices: Array) -> Array:
 	for q in peds:
 		alive[q.model] = true
 	var fallback := []
+	var hard := MemBudget.pressure > 1 and not OLD_ASK_ONCE
 	for _try in 8:
 		var m := PopData.pick(choices, rng)
 		var info: Dictionary = data.pop["peds"].get(m, {})
@@ -742,6 +763,8 @@ func _choose_outfit(choices: Array) -> Array:
 		# left out (not in the schedule: scenario sets, gangs, animals) is preloaded now and spawns later
 		var outs := all.filter(func(o): return AmbientPed.has_template(o["dir"]))
 		if outs.is_empty():
+			if hard and (_ready_outfits(choices) >= SLOT_KEEP_HARD or AmbientPed._templates.size() + _want_more.size() >= HARD_TOTAL):
+				continue   # (memory at the hard line: enough built to draw from)
 			for o in all:
 				if not _want_more.has(o["dir"]):
 					_want_more[o["dir"]] = m
@@ -765,6 +788,29 @@ func _choose_outfit(choices: Array) -> Array:
 			continue
 		return spec
 	return fallback
+
+## How many outfits of the choices' models are built, being built or asked for.
+func _ready_outfits(choices: Array) -> int:
+	var n := 0
+	var coming := _want_more.duplicate()
+	if not preload_done:
+		for s in _pre_specs:
+			coming[s[0]] = true
+	for c in choices:
+		for o in data.pop["peds"].get(c[0], {}).get("outfits", []):
+			if AmbientPed.has_template(o["dir"]) or coming.has(o["dir"]):
+				n += 1
+	return n
+
+## The outfits the current slot's walkers and drivers are drawn from: dir -> true.
+func _slot_outfits() -> Dictionary:
+	var out := {}
+	if data == null:
+		return out
+	for c in _pass_choices(data.slot(hour)):
+		for o in data.pop["peds"].get(c[0], {}).get("outfits", []):
+			out[o["dir"]] = true
+	return out
 
 var _new_left := 1   ## new (unpooled) peds this update may still instance
 
@@ -975,8 +1021,8 @@ func prebuild_step() -> void:
 		_prebuilt += 1
 		return
 ## Frees the pooled peds of outfits idle for OUTFIT_IDLE_S (OUTFIT_IDLE_PRESSURE_S under memory pressure) while the
-## pool holds more than POOL_MAX peds or memory is short; returns the peds queued. (The preloader's outfits for the
-## current slot are spawned again within seconds, so they stay used and are kept.)
+## pool holds more than POOL_MAX peds or memory is short; returns the peds queued. The current slot's outfits are kept
+## under pressure 1, the SLOT_KEEP_HARD last used of them under pressure 2 (see OLD_ASK_ONCE).
 func trim_pool(pressure: int) -> int:
 	var now := Time.get_ticks_msec()
 	for p in peds:
@@ -994,13 +1040,37 @@ func trim_pool(pressure: int) -> int:
 			_dir_used[d] = now   # (first seen idle now)
 		elif now - int(_dir_used[d]) >= idle_ms:
 			gone.append(d)
+	if pressure > 0 and not OLD_ASK_ONCE:
+		# (12-24) built and never made into a ped (a model's second outfit, the schedule's other hours): these were
+		# not in the pool, so nothing dropped them; idle from when they are first seen here
+		for d in _built.keys():
+			if not AmbientPed.has_template(d):
+				_built.erase(d)
+			elif not _pool.has(d) and not _evict_dirs.has(d):
+				if not _dir_used.has(d):
+					_dir_used[d] = now
+				elif now - int(_dir_used[d]) >= idle_ms:
+					gone.append(d)
 	# oldest first; outside pressure only down to POOL_MAX
 	gone.sort_custom(func(a, b): return int(_dir_used[a]) < int(_dir_used[b]))
+	if not OLD_ASK_ONCE and not gone.is_empty():
+		# (12-24) the outfits no spawn here draws from first, then the current slot's as far as the pressure asks
+		var slot := _slot_outfits()
+		var here := gone.filter(func(d): return slot.has(d))
+		gone = gone.filter(func(d): return not slot.has(d))
+		if pressure <= 0:
+			gone.append_array(here)
+		elif pressure > 1:
+			var built := 0
+			for d in slot:
+				if AmbientPed.has_template(d):
+					built += 1
+			gone.append_array(here.slice(0, maxi(built - SLOT_KEEP_HARD, 0)))
 	var n := 0
 	for d in gone:
 		if pressure <= 0 and pooled <= POOL_MAX:
 			break
-		for p in _pool[d]:
+		for p in _pool.get(d, []):
 			if _alive(p):
 				_free_peds.append(p)
 				n += 1

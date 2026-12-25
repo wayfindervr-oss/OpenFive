@@ -131,6 +131,7 @@ func _process(delta: float) -> void:
 		_pause_in -= 1
 		if _pause_in <= 0:
 			player.paused = true
+			set_process(false)   # (12-24: built at the load, most of its life hidden: nothing to do till _run)
 
 ## Stability round 14: the hud movie runs (timers, frame handlers, renders) only while the wheel shows, and two frames
 ## after it hides (its hidden state drawn); it ticked every frame of the session before.
@@ -139,6 +140,7 @@ var _pause_in := 0
 func _run(on: bool) -> void:
 	if player == null:
 		return
+	set_process(true)
 	if on:
 		player.paused = false
 	_pause_in = 2

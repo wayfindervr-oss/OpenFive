@@ -336,9 +336,44 @@ func _process(delta: float) -> void:
 	if cam != null:
 		var want := lod_for_distance(manifest, cam.global_position.distance_to(global_position))
 		if want != lod and (OLD_LOD_READ or _lod_ready(want)):
+			if not _lod_turn():
+				_lod_wait = 0.0
+				return   # (next frame again)
 			var t0 := Time.get_ticks_usec()
 			set_lod(want)
 			FrameProbe.add("ped.script.lod", Time.get_ticks_usec() - t0)
+
+## (12-24) One script ped a frame rebuilds its outfit at another LOD (several at once: 77-171 ms on the headset), in a
+## frame with no other heavy build (FrameProbe.claim_heavy) for up to LOD_TURN_FRAMES. A new ped is built at the LOD its
+## distance asks for (_first_lod): it was built at the high one and again a moment later. QC_OLD_PED_LOD_SPREAD=1: as before.
+static var OLD_LOD_SPREAD := OS.get_environment("QC_OLD_PED_LOD_SPREAD") == "1"
+const LOD_TURN_FRAMES := 30
+static var _lod_frame := -1   ## the last frame one was rebuilt in
+var _lod_held := 0            ## frames this one has waited for other builds
+
+func _lod_turn() -> bool:
+	if OLD_LOD_SPREAD:
+		return true
+	var f := Engine.get_process_frames()
+	if f == _lod_frame:
+		return false
+	_lod_held += 1
+	if not FrameProbe.claim_heavy() and _lod_held <= LOD_TURN_FRAMES:
+		return false
+	_lod_frame = f
+	_lod_held = 0
+	return true
+
+## The LOD the outfit is first built at: the distance's, where its files are in; else the one set (high). A ped not
+## placed yet (the cutscenes' actors enter the tree at the origin) keeps the one set.
+func _first_lod() -> String:
+	if OLD_LOD_SPREAD or not auto_lod or not is_inside_tree() or global_position == Vector3.ZERO:
+		return lod
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return lod
+	var want := lod_for_distance(manifest, cam.global_position.distance_to(global_position))
+	return want if want == lod or _lod_ready(want) else lod
 
 ## The LOD the game draws a ped at `dist` metres (ped.json lod_distances; no superlod: low beyond).
 static func lod_for_distance(man: Dictionary, dist: float) -> String:
@@ -482,11 +517,14 @@ func build() -> bool:
 	built = true
 	_live[model_name] = int(_live.get(model_name, 0)) + 1
 	_idle_since.erase(model_name)
+	lod = _first_lod()
 	for c in outfit:
 		_build_slot(c)
 	return true
 
+static var slot_builds := 0   ## (tests) component slots built
 func _build_slot(c: int) -> void:
+	slot_builds += 1
 	for mi in part_meshes.get(c, []):
 		if is_instance_valid(mi):
 			mi.queue_free()
@@ -529,11 +567,14 @@ static func slot_meshes(model: String, c: int, d: int, t: int, skel: Skeleton3D,
 	var mats: Dictionary = dd.get("materials", {})
 	var built_mats := {}
 	for src in tpl.find_children("*", "MeshInstance3D", true, false):
+		var t0 := Time.get_ticks_usec()
 		var mi := (src as MeshInstance3D).duplicate() as MeshInstance3D
 		mi.name = "%s_%d" % [dd["name"], out.size()]
 		skel.add_child(mi)
 		mi.skeleton = mi.get_path_to(skel)
 		mi.layers |= PedLight.PED_LAYER
+		var t1 := Time.get_ticks_usec()
+		FrameProbe.add("ped.script.copy", t1 - t0)   # (12-24: which half of an outfit's rebuild costs is not known)
 		for s in mi.mesh.get_surface_count():
 			var sm := mi.mesh.surface_get_material(s)
 			var key := sm.resource_name if sm else ""
@@ -549,6 +590,7 @@ static func slot_meshes(model: String, c: int, d: int, t: int, skel: Skeleton3D,
 					desc["diffuse"] = tex_file
 				built_mats[key] = PedMaterials.build(desc, base.path_join("tex"), fp_clip)
 			mi.set_surface_override_material(s, built_mats[key])
+		FrameProbe.add("ped.script.mat", Time.get_ticks_usec() - t1)
 		out.push_back(mi)
 	return out
 

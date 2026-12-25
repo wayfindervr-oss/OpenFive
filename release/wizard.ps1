@@ -203,7 +203,7 @@ function Install-Tools([string]$w) {
 function Install-Engine([string]$w, $tc) {
 	$ea = $tc.engine_assets
 	$dest = Join-Path $w "tools\godot_custom\$($ea.engine)"
-	if (Test-Path (Join-Path $dest "templates\android_source.zip")) { Say "  ok engine $($ea.engine) (installed)"; return }
+	if ((Test-Path (Join-Path $dest "templates\android_source.zip")) -and (-not $ea.editor -or (Test-Path (Join-Path $dest ($ea.editor -replace '/', '\'))))) { Say "  ok engine $($ea.engine) (installed)"; return }
 	if ($FromSource) { Say "  engine: -FromSource builds it in the apk step"; return }
 	$zip = $EngineFrom
 	if ($zip -eq "") {
@@ -398,6 +398,12 @@ function Build-Apk([string]$w, [string]$proj) {
 			Copy-Item $from $to2 -Force
 		}
 	}
+	# the APK is exported by the editor with our shader patches (the shaders it bakes are the ones the headset looks for;
+	# a stock editor's are not, and every shader then compiled in play). Beside the stock editor: same editor_data.
+	if ($tc.engine_assets.editor -and -not $FromSource -and -not $DryRun) {
+		foreach ($f in Get-ChildItem (Split-Path -Parent (Join-Path $engine ($tc.engine_assets.editor -replace '/', '\'))) -Filter "*.exe") { Copy-Item $f.FullName (Join-Path $w "tools\godot\$($f.Name)") -Force }
+		$env:QC_GODOT = Join-Path $w "tools\godot\$(Split-Path -Leaf $tc.engine_assets.editor)"
+	}
 	$tag = (Get-Content (Join-Path $Src "release\VERSION") -Raw).Trim()
 	$a = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $proj "tools\build_apk.ps1"), "-Commit", $tag,
 		"-ApkProject", $apkProj, "-CustomEngine", "-EngineName", $tc.engine_assets.engine, "-SkipExport", "-NoWeaponsPack", "-SkipSmoke")
@@ -426,7 +432,9 @@ function Build-Apk([string]$w, [string]$proj) {
 	}
 	if ($DryRun) { Say "  (dry run) powershell $($a -join ' ')"; return }
 	& powershell @a
-	if ($LASTEXITCODE -ne 0) { Fail "the APK build or its checks failed (logs in $proj\build)" }
+	$rc = $LASTEXITCODE
+	Remove-Item Env:QC_GODOT -ErrorAction SilentlyContinue
+	if ($rc -ne 0) { Fail "the APK build or its checks failed (logs in $proj\build)" }
 }
 
 # --- main --------------------------------------------------------------------------------------------------------------
@@ -442,7 +450,7 @@ if ($all -or $Step -eq "tools") { Install-Tools $w }
 if (-not (Test-Path $py) -and -not $DryRun) { Fail "Python is not installed in the work folder (run -Step tools)" }
 if ($DryRun -and -not (Test-Path $py)) { $py = "python" }
 $proj = Join-Path $w "project"
-if ($all -or $Step -eq "project" -or -not (Test-Path (Join-Path $proj "project.godot"))) { Head "Project"; $proj = Sync-Project $w "project" @() }
+if ($all -or $Step -in @("project", "apk") -or -not (Test-Path (Join-Path $proj "project.godot"))) { Head "Project"; $proj = Sync-Project $w "project" @() }
 if ($DryRun -and -not (Test-Path (Join-Path $proj "project.godot"))) { $proj = $Src; Say "  (dry run) using the checkout itself as the project" }
 $env:GQAV_REPO = $proj
 if ($all -or $Step -eq "game") { $env:GTA5_DIR = Test-Game $w $py }

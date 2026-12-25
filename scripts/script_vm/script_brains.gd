@@ -223,6 +223,9 @@ func _inside_points(me: Vector3) -> PackedInt32Array:
 	out.sort()
 	return out
 
+static var OLD_OBJECTS := OS.get_environment("QC_OLD_BRAIN_OBJECTS") == "1"
+const OBJECT_OUT_M := 50.0   ## INFERRED (a prop's streaming range beyond its brain's)
+
 func _tick_objects(me: Vector3) -> void:
 	for tid in _thread_object.keys():
 		if not host.thread_exists(tid):
@@ -234,6 +237,16 @@ func _tick_objects(me: Vector3) -> void:
 			# was restarted every 10 frames for the whole of armenian2; INFERRED)
 			if me.distance_to(o.pos) <= float(o.range):
 				_object_spent[o.key] = o
+	# (long sessions, 12-24) the object goes once the player is well out of its range, as the game's streaming removes it:
+	# laptop_trigger never asks its brain's range from outside, it ends when its laptop is gone. Ours were there for good:
+	# 10 of them (office laptops a drive passed) ran for 14 min of the user's session, scripts.vm 2.4 -> 7 ms, until his
+	# death ended them. A script that ends on the range has ended before this. QC_OLD_BRAIN_OBJECTS=1: they stay
+	if not OLD_OBJECTS:
+		for tid in _thread_object:
+			var o: Dictionary = _thread_object[tid]
+			if not o.has("out") and me.distance_to(o.pos) > float(o.range) + OBJECT_OUT_M:
+				o["out"] = true
+				host.delete_entity(int(o.handle))
 	for key in _object_spent.keys():
 		var sp: Dictionary = _object_spent[key]
 		if me.distance_to(sp.pos) > float(sp.range):

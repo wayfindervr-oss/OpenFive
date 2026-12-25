@@ -48,6 +48,8 @@ var vehicle: Node3D = null
 var model := ""
 var npc := false
 var horn := false
+## (12-24) out of earshot (GtaEngineAudio.arbitrate): no loops, no work
+var far := false
 var _sounds: Dictionary = {}
 var _veh: Dictionary = {}           ## world_audio.json vehicles[model]
 var _car_sounds: Dictionary = {}    ## engines.json [model] sounds (suspension ...)
@@ -119,6 +121,16 @@ func _loop(role: String, h: String, gain: float, pitch: float, table: Dictionary
 
 func _process(delta: float) -> void:
 	if vehicle == null or not is_instance_valid(vehicle):
+		return
+	if (far or bool(vehicle.get("resting"))) and not horn:
+		# nothing rolls, slides or is heard: the loops go, and the material / wheel reads with them
+		if not _loops.is_empty():
+			for l in _loops.values():
+				Voice.stop(l["players"])
+			_loops.clear()
+		if not _horn.is_empty():
+			Voice.stop(_horn)
+		_have_prev = false
 		return
 	var spd := absf(float(vehicle.get("speed")))
 	var wheels: Array = vehicle.get("wheels") if "wheels" in vehicle else []

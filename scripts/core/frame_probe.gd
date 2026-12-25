@@ -266,8 +266,10 @@ static func say(line: String) -> void:
 		_say_th.start(_say_loop, Thread.PRIORITY_LOW)
 	_say_sem.post()
 
+static var _say_stop := false
+
 static func _say_loop() -> void:
-	while true:
+	while not _say_stop:
 		_say_sem.wait()
 		_say_m.lock()
 		var lines := _say_q
@@ -578,6 +580,12 @@ static func stop_pipe_sampler() -> void:
 		_wd = null
 		_wd_stop = false
 	book_stop()
+	if _say_th != null:   # (12-24: the printer too: a script thread must not outlive the script language)
+		_say_stop = true
+		_say_sem.post()
+		_say_th.wait_to_finish()
+		_say_th = null
+		_say_stop = false
 
 ## (main-thread round 6) the book thread ends with the game: an empty item wakes it to leave.
 static func book_stop() -> void:
@@ -823,9 +831,12 @@ static func _pool_probe() -> void:
 	if _lag_submit > 0:
 		_lag_last_ms = (_lag_started - _lag_submit) / 1000.0
 		lag_worst_ms = maxf(lag_worst_ms, _lag_last_ms)
+	LoaderWatch.collect_probe(_lag_id)   # (12-24: one task a frame was left in the pool for the session)
 	_lag_started = 0
 	_lag_submit = Time.get_ticks_usec()
-	WorkerThreadPool.add_task(_lag_task, true, "frame probe lag")
+	_lag_id = WorkerThreadPool.add_task(_lag_task, true, "frame probe lag")
+
+static var _lag_id := -1
 
 static func _lag_task() -> void:
 	_lag_started = Time.get_ticks_usec()

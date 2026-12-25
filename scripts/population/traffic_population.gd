@@ -1822,6 +1822,7 @@ func player_took(car: GtaVehicle) -> bool:
 			car.handbrake = false
 			car.model.lod_override = ""
 			car.controller = null
+			taken = taken.filter(func(c: Variant) -> bool: return is_instance_valid(c))   # (12-24: VehicleUpkeep frees them)
 			taken.append(car)
 			return true
 	return false

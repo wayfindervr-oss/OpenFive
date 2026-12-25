@@ -500,11 +500,12 @@ static func hidden() -> StandardMaterial3D:
 		_hidden_mat.albedo_color = Color(0, 0, 0, 0)
 	return _hidden_mat
 
-static func shader_for(mode: String, skin: bool, double_sided: bool, fp_clip := false) -> Shader:
-	var key := "%s/%s/%s/%s/%s/%s" % [mode, skin, double_sided, use_gta_ambient, fp_clip, hair_mode]
+## gta_ambient: the variant asked for (12-24: a worker must not flip use_gta_ambient to warm the other one)
+static func shader_for(mode: String, skin: bool, double_sided: bool, fp_clip := false, gta_ambient := use_gta_ambient) -> Shader:
+	var key := "%s/%s/%s/%s/%s/%s" % [mode, skin, double_sided, gta_ambient, fp_clip, hair_mode]
 	_shader_mutex.lock()
 	if not _shaders.has(key):
-		if use_gta_ambient:
+		if gta_ambient:
 			for g in GLOBALS:
 				ensure_global(g)
 		if fp_clip:
@@ -512,7 +513,7 @@ static func shader_for(mode: String, skin: bool, double_sided: bool, fp_clip := 
 			for a in FP_ARM_GLOBALS:
 				ensure_global(a, RenderingServer.GLOBAL_VAR_TYPE_VEC4, Vector4.ZERO)
 		var sh := Shader.new()
-		sh.code = shader_code(mode, skin, double_sided, use_gta_ambient, fp_clip)
+		sh.code = shader_code(mode, skin, double_sided, gta_ambient, fp_clip)
 		_shaders[key] = sh
 	var out: Shader = _shaders[key]
 	_shader_mutex.unlock()
@@ -527,9 +528,26 @@ static var _warm_keep: Array = []
 const WARM_MODES := ["opaque", "cutout", "blend", "hair"]
 
 static func prepare_globals() -> void:
-	if use_gta_ambient:
+	if use_gta_ambient or cut_warm():
 		for g in GLOBALS:
 			ensure_global(g)
+
+## 12-24: a cutscene lights its peds with the GTA ambient (CutsceneLighting.begin), another variant of each ped shader:
+## the first one of a session made them, and all their pipelines, in play (pro_mcs_1: 250 ms + a 4.4 s frame on the
+## headset). They are made here with the others, and PipelineWarmup draws CUT_SURFACES. Only with the cutscenes' data in;
+## not the merged variants (cutscene actors are ScriptPeds, never merged). QC_OLD_CUT_PED_WARM=1: as before.
+static var OLD_CUT_WARM := OS.get_environment("QC_OLD_CUT_PED_WARM") == "1"
+const CUT_DATA := "res://gamedata/cutscenes/pro_mcs_1/scene.json"   ## (the story's first)
+
+## What the 338 exported ped models' outfit surfaces are: [mode, skin, double sided, tangents, second UV set]. The far
+## LODs of the opaque ones have neither tangents nor UV2, another vertex format. (The animals' cutout fur, 7 surfaces,
+## and Mr K's blend without UV2 are left to their first draw.)
+const CUT_SURFACES := [["opaque", false, false, true, true], ["opaque", true, false, true, true],
+	["hair", false, true, true, false], ["blend", false, true, true, true],
+	["opaque", false, false, false, false], ["opaque", true, false, false, false]]
+
+static func cut_warm() -> bool:
+	return not OLD_CUT_WARM and FileAccess.file_exists(CUT_DATA)
 
 ## lead 11-03 (load-screen deadlock): the ped preload worker's current step, for the stall watchdog's dump
 static var worker_crumb := ""
@@ -557,6 +575,14 @@ static func warm_variants() -> void:
 		_shader_mutex.lock()
 		_warm_keep.append(mm)
 		_shader_mutex.unlock()
+	if cut_warm() and not use_gta_ambient:
+		for v in CUT_SURFACES + [["cutout", true, true], ["cutout", false, true]]:
+			worker_crumb = "warm cutscene %s" % str(v)
+			var cm := ShaderMaterial.new()
+			cm.shader = shader_for(v[0], v[1], v[2], false, true)
+			_shader_mutex.lock()
+			_warm_keep.append(cm)
+			_shader_mutex.unlock()
 
 const WARM_MERGED := [["opaque", false, false, 2], ["opaque", false, false, 3], ["opaque", false, false, 4],
 	# (12-23) the cops' and sheriffs' outfits merge to 5, two of the crowd's too, a_m_y_beach_02/0 to 6: made in play, 82-85 ms
