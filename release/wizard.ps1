@@ -90,8 +90,8 @@ function Select-Work {
 	$rp = Get-ReparsePoints $w
 	if ($rp.Count -gt 0) { Fail ("the work folder holds junctions / links (refusing): " + ($rp -join ", ")) }
 	$free = (Get-PSDrive ($w.Substring(0, 1))).Free / 1GB
-	Say ("Work folder: {0} ({1:N0} GB free; a full build needs about 550 GB)" -f $w, $free)
-	if ($free -lt 550 -and -not (Ask "Less than 550 GB free. Continue (the pipeline stops cleanly if it runs out)?")) { Fail "not enough space" }
+	Say ("Work folder: {0} ({1:N0} GB free; a full build needs about 500 GB)" -f $w, $free)
+	if ($free -lt 500 -and -not (Ask "Less than 500 GB free. Continue (the pipeline stops cleanly if it runs out)?")) { Fail "not enough space" }
 	Set-Content $LocFile $w -Encoding ascii
 	return $w
 }

@@ -74,7 +74,7 @@ that takes most of a day.
   source yet.
 * **The Python packages are fixed by version, not by hash.** Every other download is checked against a recorded
   SHA-256 before it is used.
-* **Long and large.** Plan for about 550 GB of free disk and 12 to 16 hours on a fast PC. Most steps can resume, but
+* **Long and large.** Plan for about 500 GB of free disk and 12 to 16 hours on a fast PC. Most steps can resume, but
   the world pack step (3 to 5 hours) restarts its current stage if interrupted.
 * **No police scanner audio.** There is no converter for it yet.
 * **Some story data comes from static lists.** The story pack's asset lists are worked out from the game's scripts on

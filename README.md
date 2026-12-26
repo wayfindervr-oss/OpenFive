@@ -38,7 +38,7 @@ There is no download of the game, the converted data or a ready-made app here. T
 |---|---|
 | **Game** | **Grand Theft Auto V Legacy** (not GTA V Enhanced), installed from **Steam**, at the supported build **1.0.3889.0**. It must be able to start story mode once. The wizard checks your game files by hash and stops on any other build. Epic and Rockstar Games Launcher copies are not supported yet. |
 | **PC** | **Windows 10 or 11, 64-bit.** 32 GB RAM minimum (64 GB recommended), 8 or more CPU threads, a GPU with Vulkan 1.3. |
-| **PC disk** | Plan for **about 550 GB free**, as Windows shows it, on one NTFS drive (an SSD helps a lot). About 480 GB stays used after the build: tools, converted data and packs. Your GTA V install is only read and is not counted. By default the wizard picks your largest drive that isn't C:. |
+| **PC disk** | Plan for **about 500 GB free**, as Windows shows it, on one NTFS drive (an SSD helps a lot). About 430 GB stays used after the build: tools, converted data and packs. Your GTA V install is only read and is not counted. By default the wizard picks your largest drive that isn't C:. |
 | **Time** | **About 12 to 16 hours** of unattended conversion on a fast 16-thread PC, plus about 1 hour of your own steps. Slower PCs take longer. The build can be stopped and resumed. |
 | **Headset** | **Meta Quest 3, 256 GB or 512 GB.** The installed data is about 96 GB, so you need **at least 105 GB free** on the headset. The 128 GB Quest 3 and the Quest 3S are not supported. |
 | **Developer mode** | Turn it on in the Meta Horizon phone app: Devices, then Developer mode. This needs a (free) verified Meta developer account. |
