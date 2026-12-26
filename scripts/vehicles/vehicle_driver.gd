@@ -530,6 +530,8 @@ func enter_vehicle(v: GtaVehicle, instant := false) -> void:
 	if v.freeze and v.freeze_mode == RigidBody3D.FREEZE_MODE_KINEMATIC:
 		v.freeze = false
 		v.set_physics_process(true)
+	if current != null and is_instance_valid(current) and current != v and current.model:
+		current.model.seat_glass(false)   # (a script moved the player from one driver's seat to another)
 	current = v
 	# whoever frees the vehicle under the player (a despawn, a script) gets the player out first
 	if not v.tree_exiting.is_connected(_on_vehicle_gone):
@@ -592,6 +594,7 @@ func enter_vehicle(v: GtaVehicle, instant := false) -> void:
 	if bfx != null:
 		bfx.set("mounted", true)   # (boats round 11-04: the bow spray's mounted variant on the player's boat)
 	if v.model:
+		v.model.seat_glass(true)   # (the windows reflect nothing from inside: cheaper reflections 12-25)
 		_dials = VehicleDials.attach(v.model, true)
 	tl = _lap("driver.enter.dials", tl)
 	_grab.clear()
@@ -649,6 +652,8 @@ func exit_vehicle(instant := false) -> void:
 	if bfx != null:
 		bfx.set("mounted", false)
 	v.smooth_visual = false
+	if v.model:
+		v.model.seat_glass(false)
 	if _dials != null and is_instance_valid(_dials):
 		VehicleDials.park_spare(_dials)   # (frontload round: kept for the next car of its type, else freed)
 		_dials = null

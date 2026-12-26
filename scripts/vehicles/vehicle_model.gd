@@ -289,6 +289,8 @@ static func warm_shaders() -> void:
 		# loading screen's pipeline warm-up (the 10-21 headset session's 2,900 ms pop.use_area.traffic.preload frame,
 		# right after a 1,579 ms render frame). QuestWorld now calls warm_shaders() from its _ready, before that.
 		VehicleMerge.prepare()
+		for mode in ["opaque", "cutout", "blend"]:   # (copy_material's names for the merged ones: seat_glass, a first dent)
+			uniform_names(VehicleMerge.shader_for(mode, VehicleMaterials.use_gta_ambient, VehicleMaterials.use_rmap))
 	# perf round 2: the dashboard movies parsed here too (a dashboardType's first car paid 23-63 ms for it)
 	if OS.get_environment("QC_DIALS") != "0":
 		for mv in ["dashboard", "aircraft_dials"]:
@@ -1089,6 +1091,9 @@ func refresh_merged(colour_param := "") -> void:
 				VehicleMerge.pack_colour(materials[k], materials, colour_param)
 			else:
 				VehicleMerge.pack(materials[k], materials)
+	if _seat_glass and colour_param == "":
+		for e: Array in _glass_surfaces():
+			_glass_reflects(e, false)   # (the pack above read the slots' own values)
 
 func set_plate_set(name_: String) -> void:
 	var ent: Dictionary = {}
@@ -1497,6 +1502,85 @@ func glass_two_sided() -> void:
 		if OS.get_environment("QC_VEH_GLASS_DBG") == "1":
 			print("[veh] %s: glass material %s two-sided" % [model_name, k])
 
+## Cheaper reflections (12-25, user OK; a VR budget difference): the windows of the vehicle the player sits in show no
+## reflection of the street from inside. From the driver's seat they are a blended layer over most of both eyes, and
+## with engine patch 0038 a pixel that reflects nothing reads no reflection. This vehicle's own copies of the glass
+## materials (a merged surface: only its glass slots); the sun's glint on the glass stays, and so does everything else that
+## reflects: the paint, the chrome, the mirrors, every other vehicle's glass. Off again when the player gets out.
+## QC_OLD_SEAT_GLASS=1: before.
+const SEAT_GLASS_PARAMS := ["spec_refl", "reflective_k"]
+var _seat_glass := false
+var _seat_own := {}   ## the glass materials that are this vehicle's own copies: material -> true
+var _seat_was := {}   ## surface key -> {parameter: its value with the reflection} (a merged surface: its slots' own materials)
+
+func seat_glass(on: bool) -> void:
+	if on == _seat_glass or (on and OS.get_environment("QC_OLD_SEAT_GLASS") == "1"):
+		return
+	_seat_glass = on
+	for e: Array in _glass_surfaces():
+		var mat: ShaderMaterial = e[0]
+		if on and not _seat_own.has(mat) and not (_own_dents and materials.values().has(mat)):
+			var own := copy_material(mat)
+			for m in mat.get_meta_list():
+				own.set_meta(m, mat.get_meta(m))
+			replace_material(mat, own)
+			_seat_own[own] = true
+			e[0] = own
+		_glass_reflects(e, not on)
+
+## the shown surfaces with window glass: [material, surface key, its glass slots (a merged surface; else empty)]
+func _glass_surfaces() -> Array:
+	var out := []
+	var seen := {}
+	var mats: Dictionary = manifest.get("materials", {})
+	for mi: MeshInstance3D in find_children("*", "MeshInstance3D", true, false):
+		if mi.mesh == null:
+			continue
+		for s in mini(mi.mesh.get_surface_count(), mi.get_surface_override_material_count()):
+			var src := mi.mesh.surface_get_material(s)
+			var mat := mi.get_surface_override_material(s) as ShaderMaterial
+			if src == null or mat == null or seen.has(mat):
+				continue
+			var key := src.resource_name
+			var merged := key.begins_with("merge:")
+			var keys: Array = Array(VehicleMerge.slot_keys(key)) if merged else [key]
+			var slots := []
+			for i in keys.size():
+				var d = mats.get(keys[i], null)
+				if d is Dictionary and str(d.get("mode", "")) == "blend" and str(d.get("shader", "")).contains("glass"):
+					slots.append(i)
+			if not slots.is_empty():
+				seen[mat] = true
+				out.append([mat, key, slots if merged else []])
+	return out
+
+func _glass_reflects(e: Array, yes: bool) -> void:
+	var mat: ShaderMaterial = e[0]
+	var key: String = e[1]
+	if key.begins_with("merge:"):
+		var data = mat.get_shader_parameter("slot_data")
+		if data == null:
+			return
+		var keys := VehicleMerge.slot_keys(key)
+		for i: int in e[2]:
+			for n: String in SEAT_GLASS_PARAMS:
+				# (a glass that also stands alone in another LOD's body has its own material at 0 while seated: its value then)
+				var sm: ShaderMaterial = materials.get(keys[i])
+				var v = 0.0
+				if yes and _seat_was.has(keys[i]):
+					v = _seat_was[keys[i]][n]
+				elif yes and sm != null:
+					v = sm.get_shader_parameter(n)
+				data = VehicleMerge.with_slot(data, i, n, float(v) if v != null else 0.0)
+		mat.set_shader_parameter("slot_data", data)
+		return
+	if not _seat_was.has(key):
+		_seat_was[key] = {}
+		for n: String in SEAT_GLASS_PARAMS:
+			_seat_was[key][n] = mat.get_shader_parameter(n)
+	for n: String in SEAT_GLASS_PARAMS:
+		mat.set_shader_parameter(n, _seat_was[key][n] if yes else 0.0)
+
 func _own_materials() -> void:
 	if _own_dents:
 		return
@@ -1886,6 +1970,9 @@ func detach_part(bone: String, world: Node) -> RigidBody3D:
 		if m is ShaderMaterial:
 			var c := (m as ShaderMaterial).duplicate() as ShaderMaterial
 			c.set_shader_parameter("dent_count", 0)
+			if _seat_glass and _seat_was.has(keys[s]):   # (a door off the seated car: its window lies outside, reflecting)
+				for n: String in SEAT_GLASS_PARAMS:
+					c.set_shader_parameter(n, _seat_was[keys[s]][n])
 			mesh_i.set_surface_override_material(s, c)
 		elif m != null:
 			mesh_i.set_surface_override_material(s, m)

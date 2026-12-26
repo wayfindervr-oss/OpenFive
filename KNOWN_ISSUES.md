@@ -37,7 +37,7 @@ that takes most of a day.
 ## Performance
 
 * **The frame rate drops below 72 when it gets busy.** These are averages from test runs on a Quest 3 at the Normal
-  preset: about 65 to 70 fps standing in the city, 41 to 59 fps firing a rifle by day, 45 to 50 fps driving in the
+  preset: about 65 to 70 fps standing in the city, 41 to 59 fps firing a rifle by day, about 55 fps driving in the
   city by day, and 41 to 48 fps driving or shooting at night. The headset smooths this out, but you will notice it in
   shoot-outs and in the city at night. In a 28-minute test session the frame rate at the end was about the same as at
   the start. Longer sessions haven't been measured.
@@ -47,6 +47,8 @@ that takes most of a day.
 * **Application SpaceWarp is experimental.** It's off by default (Advanced Graphics). With it on, the game renders every
   second picture (36 a second) and the headset fills in the others. Glass, smoke, water and the edges of fast things can
   shimmer, and the first time you switch it on the picture may pause for a moment. Frame Pacing has no effect while it's on.
+* **Your own car's windows don't reflect the street while you sit in it.** That saves time every frame. The mirrors, the
+  paint and every other car reflect as usual.
 * **Sun shadows are off at the Normal preset.** Turning them on costs about 8 frames a second while driving.
 * **Short freezes remain.** Now and then a frame takes 0.1 to 0.2 seconds, for example when the first police car arrives
   or when a random event starts nearby. Starting the story still has pauses of 0.4 to 1 second in and just after its

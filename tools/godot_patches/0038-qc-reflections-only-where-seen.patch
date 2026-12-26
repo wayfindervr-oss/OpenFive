@@ -1,0 +1,106 @@
+QuestCity patch 0038 (12-25): no reflection is read where it cannot reach the pixel (Mobile renderer, the scene shader).
+
+Every fragment of an instance with a reflection probe read the sky's radiance and the probe, and both a second time for the clear
+coat of a material that writes one. In the driver's seat the player's car covers most of each eye: 2.4-2.7 ms of a 19 ms frame.
+Skipped, each where the stock arithmetic multiplies what was read by exactly 0:
+ * metallic 0 and specular 0 (seats, rubber, matte trim): the sky's and the probe's reflection;
+ * clearcoat 0 (everything but the paint): the clear coat's;
+ * inside the probe's full part: the sky's, which is mixed in with 1 - the probe's weight.
+The mark for a comparison: a probe with its ambient disabled and an ambient colour of 0.5 or more takes the stock path.
+MIT, as Godot; made against qc31's tree (the shader is qc18's).
+
+diff --git a/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl b/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
+index 5a632b9..bc4aea5 100644
+--- a/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
++++ b/servers/rendering/renderer_rd/shaders/forward_mobile/scene_forward_mobile.glsl
+@@ -1586,6 +1586,37 @@ void main() {
+ 	hvec3 indirect_normal = normal;
+ #endif
+ 
++	// QuestCity patch 0038: no reflection is read where it cannot reach the pixel. The specular light below is scaled by
++	// env.x * f0 + env.y * clamp(50 * f0.g, metallic, 1), exactly 0 with metallic and specular 0; the clear coat's by F, exactly 0
++	// with clearcoat 0; the sky's is mixed in with 1 - the probe's weight, exactly 0 inside the probe's full part. A probe with its
++	// ambient disabled and an ambient colour of 0.5 or more (which nothing reads) = the stock path, for comparisons.
++	bool qc_base = specular != half(0.0) || metallic != half(0.0);
++#ifdef LIGHT_CLEARCOAT_USED
++	bool qc_coat = clearcoat != half(0.0);
++#else
++	const bool qc_coat = false;
++#endif
++	bool qc_sky = qc_base || qc_coat;
++	bool qc_stock = false;
++	if (sc_reflection_probes(8) > 0) {
++		uint qc_probe = instances.data[draw_call.instance_index].reflection_probes.x & 0xFF;
++		if (qc_probe != 0xFF) {
++			qc_stock = reflections.data[qc_probe].ambient_mode == REFLECTION_AMBIENT_DISABLED && reflections.data[qc_probe].ambient.r >= 0.5;
++#ifndef USE_RADIANCE_OCTMAP_ARRAY
++			if (qc_sky && reflections.data[qc_probe].intensity > 0.0) {
++				vec3 qc_pos = abs((reflections.data[qc_probe].local_matrix * vec4(vertex, 1.0)).xyz);
++				vec3 qc_box = reflections.data[qc_probe].box_extents;
++				// (strictly inside the part whose blend is 1: reflection_process)
++				qc_sky = !all(lessThan(qc_pos, (qc_box - min(vec3(reflections.data[qc_probe].blend_distance), qc_box)) * 0.999));
++			}
++#endif
++		}
++	}
++	if (qc_stock) {
++		qc_base = true;
++		qc_sky = true;
++	}
++
+ 	if (sc_scene_use_reflection_cubemap()) {
+ #ifdef LIGHT_ANISOTROPY_USED
+ 		// https://google.github.io/filament/Filament.html#lighting/imagebasedlights/anisotropy
+@@ -1611,9 +1642,11 @@ void main() {
+ 		hvec3 indirect_sample_b = hvec3(textureLod(sampler2DArray(radiance_octmap, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec3(ref_uv, float(lod) + 1.0), ref_lod).rgb);
+ 		indirect_specular_light = mix(indirect_sample_a, indirect_sample_b, blend);
+ #else // USE_RADIANCE_OCTMAP_ARRAY
+-		float lod = sqrt(roughness) * MAX_ROUGHNESS_LOD;
+-		vec2 ref_uv = vec3_to_oct_with_border(ref_vec, vec2(scene_data_block.data.radiance_border_size, 1.0 - scene_data_block.data.radiance_border_size * 2.0));
+-		indirect_specular_light = hvec3(textureLod(sampler2D(radiance_octmap, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), ref_uv, lod).rgb);
++		if (qc_sky) {
++			float lod = sqrt(roughness) * MAX_ROUGHNESS_LOD;
++			vec2 ref_uv = vec3_to_oct_with_border(ref_vec, vec2(scene_data_block.data.radiance_border_size, 1.0 - scene_data_block.data.radiance_border_size * 2.0));
++			indirect_specular_light = hvec3(textureLod(sampler2D(radiance_octmap, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), ref_uv, lod).rgb);
++		}
+ #endif //USE_RADIANCE_OCTMAP_ARRAY
+ 		indirect_specular_light *= REFLECTION_MULTIPLIER;
+ 		indirect_specular_light *= half(scene_data.IBL_exposure_normalization);
+@@ -1672,8 +1705,11 @@ void main() {
+ 		hvec3 clearcoat_sample_b = hvec3(textureLod(sampler2DArray(radiance_octmap, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec3(ref_uv, lod + 1), ref_lod).rgb);
+ 		hvec3 clearcoat_light = mix(clearcoat_sample_a, clearcoat_sample_b, blend);
+ #else
+-		vec2 ref_uv = vec3_to_oct_with_border(cc_radiance_ref_vec, vec2(scene_data_block.data.radiance_border_size, 1.0 - scene_data_block.data.radiance_border_size * 2.0));
+-		hvec3 clearcoat_light = hvec3(textureLod(sampler2D(radiance_octmap, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), ref_uv, roughness_lod).rgb);
++		hvec3 clearcoat_light = hvec3(0.0);
++		if ((qc_coat && qc_sky) || qc_stock) {
++			vec2 ref_uv = vec3_to_oct_with_border(cc_radiance_ref_vec, vec2(scene_data_block.data.radiance_border_size, 1.0 - scene_data_block.data.radiance_border_size * 2.0));
++			clearcoat_light = hvec3(textureLod(sampler2D(radiance_octmap, DEFAULT_SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), ref_uv, roughness_lod).rgb);
++		}
+ 
+ #endif //USE_RADIANCE_OCTMAP_ARRAY
+ 		cc_specular_light += clearcoat_light * half(scene_data.IBL_exposure_normalization) * half(scene_data.ambient_light_color_energy.a);
+@@ -1770,7 +1806,13 @@ void main() {
+ 		hvec4 ambient_accum = hvec4(0.0);
+ #ifdef LIGHT_CLEARCOAT_USED
+ 		hvec4 cc_reflection_accum = hvec4(0.0);
++		if (!qc_coat && !qc_stock) {
++			cc_reflection_accum.a = half(1.0); // QuestCity patch 0038: no clear coat here: reflection_process does not read its reflection
++		}
+ #endif
++		if (!qc_base && !qc_coat) {
++			reflection_accum.a = half(1.0); // QuestCity patch 0038: nothing here reflects
++		}
+ 
+ #ifdef LIGHT_ANISOTROPY_USED
+ 		// https://google.github.io/filament/Filament.html#lighting/imagebasedlights/anisotropy
+@@ -1791,6 +1833,9 @@ void main() {
+ 			if (reflection_index == 0xFF) {
+ 				break;
+ 			}
++			if (!qc_base && !qc_coat && reflections.data[reflection_index].ambient_mode == REFLECTION_AMBIENT_DISABLED) {
++				continue; // QuestCity patch 0038: neither its reflection nor its (disabled) ambient reaches this pixel
++			}
+ 
+ #ifndef LIGHT_CLEARCOAT_USED
+ 			if (reflection_accum.a >= half(1.0) && ambient_accum.a >= half(1.0)) {

@@ -37,6 +37,9 @@
 #     from qc29).
 #     qc31 = qc30 + "0037" (12-25: an instance's previous transform is where it was last drawn; Android templates only, seeded from
 #     qc30; qc30 was never released).
+#     qc32 = qc31 + "0038" (12-25: no reflection is read where it cannot reach the pixel; Android templates only). qc32e: the
+#     Windows editor that exports it, qc24e + "0038" (0038 changes the scene shader, so the shaders baked by an editor
+#     without it would never be found on the headset).
 #     Check that a name is unused in _tools\godot_src AND _tools\godot_custom before preparing a tree.
 #   -Seed <tree>: a first build copies that earlier build's tree (its compiled objects: an incremental build) and
 #     restores every source file to the stock 4.7.2 source before the patches go in (checked: no source file may

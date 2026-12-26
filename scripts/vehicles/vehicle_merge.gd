@@ -45,6 +45,15 @@ const ROLES := ["albedo", "normal", "spec", "dirt"]
 static func enabled() -> bool:
 	return OS.get_environment("QC_VEH_MERGE") not in ["0", "1"]
 
+## A merged surface's slot_data with one float parameter of a slot set (GtaVehicleModel.seat_glass).
+static func with_slot(slot_data: Variant, slot: int, name: String, v: float) -> Variant:
+	for p: Array in PARAMS:
+		if p[0] == name:
+			var e: Vector4 = slot_data[slot * SLOT_VEC4 + int(p[2])]
+			e[int(p[3])] = v
+			slot_data[slot * SLOT_VEC4 + int(p[2])] = e
+	return slot_data
+
 ## May this material join a merge?
 static func mergeable(desc: Variant) -> bool:
 	if not desc is Dictionary:
